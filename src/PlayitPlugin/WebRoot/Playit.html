@@ -1,0 +1,155 @@
+<div class="playitTab">
+    <div class="playitHeader">
+        <div class="mat-icon">public</div>
+        <div class="playitTitle">
+            <a class="playitPlainLink" href="https://playit.gg" target="_blank" rel="noopener">playit.gg</a>
+            <span class="playitSubtitle">Public addresses for your game servers without port forwarding</span>
+        </div>
+    </div>
+
+    <div class="playitMessage" data-bind="visible: Message, text: Message"></div>
+
+    <div class="playitPanel" data-bind="visible: Loaded() && CanConnect()">
+        <p>Connect this AMP install to your playit.gg account. playit.gg opens in a new tab so you can approve it.</p>
+        <button class="bgGreen" data-bind="click: connect, enable: !Busy(), text: ConnectLabel"></button>
+    </div>
+
+    <div class="playitPanel" data-bind="visible: IsWaiting">
+        <p>Approve this AMP install on playit.gg. This page updates once it is approved.</p>
+        <code class="playitLink" data-bind="text: ClaimUrl"></code>
+        <div class="playitButtons">
+            <button class="bgGreen" data-bind="click: openClaim">Open playit.gg</button>
+            <button data-bind="click: cancelConnect, enable: !Busy()">Cancel</button>
+        </div>
+    </div>
+
+    <div class="playitPanel" data-bind="visible: IsStarting">
+        <p>Starting the playit agent. The first start downloads it from GitHub.</p>
+    </div>
+
+    <div class="playitNotices" data-bind="foreach: Notices">
+        <div class="playitNotice" data-bind="text: Message"></div>
+    </div>
+
+    <table class="playitPorts" data-bind="visible: Rows().length > 0">
+        <thead>
+            <tr>
+                <th>Server</th>
+                <th data-bind="visible: ShowTunnelColumn">Tunnel</th>
+                <th>Public address</th>
+                <th class="playitActions">
+                    <div>
+                        <button class="playitRefresh" title="Refresh" data-bind="visible: IsConnected, click: refreshNow, enable: !Refreshing()">
+                            <span class="mat-icon">refresh</span>
+                        </button>
+                    </div>
+                </th>
+            </tr>
+        </thead>
+        <tbody data-bind="foreach: Rows">
+            <tr>
+                <td>
+                    <div data-bind="text: ServerName"></div>
+                    <div class="playitDim" data-bind="text: AppName"></div>
+                </td>
+                <td data-bind="visible: $root.ShowTunnelColumn">
+                    <!-- ko if: ShowsDetail && !Help -->
+                    <div data-bind="text: IsGameTunnel ? Label : Label + ' (custom)'"></div>
+                    <div class="playitDim" data-bind="visible: CanCreate, text: 'Local ' + PortRange + ' ' + Protocol"></div>
+                    <!-- /ko -->
+                    <!-- ko if: Help === 'Bedrock' && BedrockGeyser -->
+                    <span class="playitProblem" data-bind="visible: BedrockGeyser === 'Missing'">Geyser required.</span>
+                    <span class="playitProblem" data-bind="visible: BedrockGeyser === 'NotSetUp'">Geyser improperly configured.</span>
+                    <span class="playitProblem" data-bind="visible: BedrockGeyser === 'NotRunning'">Geyser not running.</span>
+                    <span data-bind="visible: BedrockGeyser === 'SetUp'">Geyser is correctly set up.</span>
+                    <a href="#" data-bind="visible: BedrockGeyser === 'Missing' || BedrockGeyser === 'NotSetUp', click: $root.openHelp">Help</a>
+                    <!-- /ko -->
+                </td>
+                <td>
+                    <!-- ko if: $root.TunnelsLoaded -->
+                    <code data-bind="visible: Address, text: Address"></code>
+                    <div class="playitDim" data-bind="visible: TunnelId && !Address && !TunnelProblem">Waiting for an address</div>
+                    <div class="playitProblem" data-bind="visible: TunnelProblem, text: TunnelProblem"></div>
+                    <div class="playitDim" data-bind="visible: !TunnelId && CanCreate">No tunnel</div>
+                    <div class="playitDim" data-bind="visible: GeyserState === 'SetUp'">Geyser is configured correctly</div>
+                    <div class="playitInline" data-bind="visible: GeyserState === 'NotSetUp'">
+                        <span class="playitProblem">Geyser isn't set up for this tunnel</span>
+                        <button class="bgGreen playitSmallButton" data-bind="visible: $root.CanAddTunnels(), enable: !$root.Busy(), click: $root.setUpGeyser">Set up</button>
+                    </div>
+                    <div class="playitDim" data-bind="visible: GeyserState === 'Unknown'">Geyser's config couldn't be checked</div>
+                    <div class="playitProblem" data-bind="visible: GeyserState === 'NotStarted'">Start Geyser once to create its config</div>
+                    <!-- /ko -->
+                </td>
+                <td class="playitActions">
+                    <div>
+                        <button class="bgGreen" data-bind="visible: !TunnelId && CanCreate && $root.CanAddTunnels(), enable: !$root.Busy(), click: $root.createTunnel">Add tunnel</button>                        <button data-bind="visible: Help === 'Bedrock', click: $root.openHelp">Help</button>
+                        <button data-bind="visible: ConfigureUrl, click: $root.configure">Configure</button>
+                    </div>
+                </td>
+            </tr>
+        </tbody>
+    </table>
+
+    <p class="playitDim" data-bind="visible: Loaded() && Rows().length === 0 && Phase() !== 'NotOnAds'">No game servers found. Create an instance in AMP and it appears here.</p>
+
+    <div class="playitOverlay" data-bind="visible: Help, click: closeHelp">
+        <div class="playitDialog" data-bind="with: Help, click: () => true, clickBubble: false">
+            <h3>Minecraft Bedrock</h3>
+            <p>playit supports Bedrock using Geyser.</p>
+            <p data-bind="visible: Geysers.length === 0">You must install the Geyser AMP instance first.</p>
+
+            <!-- ko foreach: Geysers -->
+            <div class="playitGeyser">
+                <p class="playitProblem" data-bind="visible: Problem, text: Problem"></p>
+                <!-- ko ifnot: Problem -->
+                <strong data-bind="text: 'Recommended Geyser changes' + ($parent.Geysers.length > 1 ? ' for ' + ServerName : '')"></strong>
+                <!-- ko if: Settings.length > 0 -->
+                <div class="playitChangesScroll">
+                    <table class="playitChanges">
+                        <thead><tr><th></th><th>Setting</th><th>Current</th><th>Recommended</th></tr></thead>
+                        <tbody data-bind="foreach: Settings">
+                            <tr>
+                                <td><span class="mat-icon playitCheck" data-bind="visible: IsCorrect">check</span></td>
+                                <td><code data-bind="text: Setting"></code></td>
+                                <td data-bind="text: Current"></td>
+                                <td data-bind="text: Recommended"></td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <!-- /ko -->
+                <!-- ko ifnot: IsSetUp -->
+                <p class="playitDim" data-bind="visible: !HasTunnel">This also creates a playit tunnel.</p>
+                <button class="bgGreen" data-bind="visible: $root.CanAddTunnels(), enable: !$root.Busy(), click: $root.configureGeyser">Update Geyser config</button>
+                <!-- /ko -->
+                <!-- /ko -->
+            </div>
+            <!-- /ko -->
+
+            <p class="playitDim" data-bind="visible: Geysers.length > 0 && !$root.IsConnected()">Connect to playit.gg first.</p>
+            <p data-bind="visible: $root.HelpMessage, text: $root.HelpMessage"></p>
+            <div class="playitButtons">
+                <button data-bind="click: $root.closeHelp">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="playitOverlay" data-bind="visible: RestartPrompt">
+        <div class="playitDialog" data-bind="with: RestartPrompt">
+            <h3>Geyser config updated</h3>
+            <p data-bind="visible: !$root.Restarted(), text: IsRunning ? 'Restart ' + ServerName + ' to apply it.' : ServerName + ' uses it when it next starts.'"></p>
+            <p data-bind="visible: $root.RestartMessage, text: $root.RestartMessage"></p>
+            <div class="playitButtons">
+                <button class="bgGreen" data-bind="visible: IsRunning && !$root.Restarted(), enable: !$root.Busy(), click: $root.restartGeyser, text: 'Restart ' + ServerName"></button>
+                <button data-bind="click: $root.closeRestart, text: IsRunning && !$root.Restarted() ? 'Later' : 'Close'"></button>
+            </div>
+        </div>
+    </div>
+
+    <div class="playitFooter" data-bind="visible: IsConnected">
+        <span data-bind="text: AgentLabel"></span>
+        <span data-bind="visible: AccountLabel, text: AccountLabel"></span>
+        <span class="playitProblem" data-bind="visible: AgentState() !== 'Running' && AgentLastExit(), text: AgentLastExit"></span>
+        <button class="playitRight" data-bind="visible: CanManage, click: toggleAgent, enable: !Busy(), text: AgentToggleLabel, attr: { title: AgentToggleTitle }"></button>
+    </div>
+</div>

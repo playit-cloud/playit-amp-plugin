@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Must match the runtime of the AMP build in lib/AMPVersion.txt. AMP 2.8.0.10 runs on .NET 10. -->
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <!-- AMP loads Plugins/<Name>/<Name>.dll and looks for PluginMain in namespace <Name>. -->
+    <AssemblyName>PlayitPlugin</AssemblyName>
+    <RootNamespace>PlayitPlugin</RootNamespace>
+    <Version>0.1.0</Version>
+    <Company>playit.gg</Company>
+    <Product>playit.gg for AMP</Product>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <LibDir>$(MSBuildThisFileDirectory)../../lib/</LibDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- AMP supplies these at runtime, so they are never copied to the output. -->
+    <Reference Include="ModuleShared">
+      <HintPath>$(LibDir)ModuleShared.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="InstanceManagerPlugin">
+      <HintPath>$(LibDir)InstanceManagerPlugin.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="WebRoot/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="CheckAmpRefs" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(LibDir)ModuleShared.dll') Or !Exists('$(LibDir)InstanceManagerPlugin.dll')"
+           Text="AMP reference assemblies are missing from lib/. Run scripts/fetch-amp-refs.sh first." />
+  </Target>
+
+</Project>
