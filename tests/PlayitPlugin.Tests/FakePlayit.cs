@@ -56,14 +56,21 @@ namespace PlayitPlugin.Tests
         {
             var path = request.RequestUri!.AbsolutePath;
             var body = request.Content == null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
-            Requests.Add((path, request.Headers.Authorization?.ToString(), body));
 
-            if (!_responses.TryGetValue(path, out var queue) || queue.Count == 0)
+            /* the plugin also calls playit from background tasks */
+            HttpStatusCode status;
+            string text;
+            lock (Requests)
             {
-                throw new HttpRequestException($"no response queued for {path}");
+                Requests.Add((path, request.Headers.Authorization?.ToString(), body));
+                if (!_responses.TryGetValue(path, out var queue) || queue.Count == 0)
+                {
+                    throw new HttpRequestException($"no response queued for {path}");
+                }
+
+                (status, text) = queue.Count > 1 ? queue.Dequeue() : queue.Peek();
             }
 
-            var (status, text) = queue.Count > 1 ? queue.Dequeue() : queue.Peek();
             return new HttpResponseMessage(status) { Content = new StringContent(text, Encoding.UTF8, "application/json") };
         }
     }

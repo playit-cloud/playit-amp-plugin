@@ -69,7 +69,9 @@ namespace PlayitPlugin.Tests
             await Assert.ThrowsAsync<PlayitApiException>(() => playit.Api.ClaimExchangeAsync("0123456789abcdef0123", CancellationToken.None));
 
             Assert.All(playit.Requests, r => Assert.Null(r.Authorization));
-            Assert.Equal("self-managed", JsonNode.Parse(playit.Requests[0].Body)!["agent_type"]!.GetValue<string>());
+            var setup = JsonNode.Parse(playit.Requests[0].Body)!;
+            Assert.Equal("self-managed", setup["agent_type"]!.GetValue<string>());
+            Assert.Equal("d8f40b17-effd-4b24-9074-138666a8cc3d", setup["variant_id"]!.GetValue<string>());
         }
     }
 }

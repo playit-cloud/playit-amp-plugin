@@ -3,7 +3,7 @@
         <div class="mat-icon">public</div>
         <div class="playitTitle">
             <a class="playitPlainLink" href="https://playit.gg" target="_blank" rel="noopener">playit.gg</a>
-            <span class="playitSubtitle">Public addresses for your game servers without port forwarding</span>
+            <span class="playitVersion" data-bind="visible: PluginVersion, text: 'v' + PluginVersion()"></span>
         </div>
     </div>
 
@@ -31,6 +31,8 @@
         <div class="playitNotice" data-bind="text: Message"></div>
     </div>
 
+    <p class="playitIntro" data-bind="visible: CanAddTunnels() && Rows().length > 0">"Add Tunnel" to create a public address for your game.</p>
+
     <table class="playitPorts" data-bind="visible: Rows().length > 0">
         <thead>
             <tr>
@@ -39,7 +41,7 @@
                 <th>Public address</th>
                 <th class="playitActions">
                     <div>
-                        <button class="playitRefresh" title="Refresh" data-bind="visible: IsConnected, click: refreshNow, enable: !Refreshing()">
+                        <button class="playitIconButton" title="Refresh" data-bind="visible: IsConnected, click: refreshNow, enable: !Refreshing()">
                             <span class="mat-icon">refresh</span>
                         </button>
                     </div>
@@ -67,9 +69,19 @@
                 </td>
                 <td>
                     <!-- ko if: $root.TunnelsLoaded -->
-                    <code data-bind="visible: Address, text: Address"></code>
+                    <div class="playitInline" data-bind="visible: Address">
+                        <code data-bind="text: Address"></code>
+                        <button class="playitIconButton" title="Copy" data-bind="click: $root.copyAddress">
+                            <span class="mat-icon" data-bind="text: $root.Copied() === Address ? 'check' : 'content_copy'"></span>
+                        </button>
+                    </div>
                     <div class="playitDim" data-bind="visible: TunnelId && !Address && !TunnelProblem">Waiting for an address</div>
                     <div class="playitProblem" data-bind="visible: TunnelProblem, text: TunnelProblem"></div>
+                    <div class="playitInline" data-bind="visible: PortMismatch && !PortUpdate">
+                        <span class="playitProblem">Tunnel and game configured port do not match.</span>
+                        <a href="#" data-bind="visible: !$root.RemapPorts() && $root.CanAddTunnels(), click: $root.updateTunnelPort">Update tunnel's port</a>
+                    </div>
+                    <div data-bind="visible: PortUpdate, css: { playitProblem: PortUpdate && PortUpdate.Failed, playitDim: PortUpdate && !PortUpdate.Failed }, text: PortUpdate && PortUpdate.Message"></div>
                     <div class="playitDim" data-bind="visible: !TunnelId && CanCreate">No tunnel</div>
                     <div class="playitDim" data-bind="visible: GeyserState === 'SetUp'">Geyser is configured correctly</div>
                     <div class="playitInline" data-bind="visible: GeyserState === 'NotSetUp'">
@@ -145,6 +157,11 @@
             </div>
         </div>
     </div>
+
+    <label class="playitCheckbox" data-bind="visible: IsConnected">
+        <input type="checkbox" data-bind="checked: RemapPorts, enable: CanManage() && !Busy(), click: toggleRemapPorts">
+        Automatically re-map ports when changed by AMP
+    </label>
 
     <div class="playitFooter" data-bind="visible: IsConnected">
         <span data-bind="text: AgentLabel"></span>

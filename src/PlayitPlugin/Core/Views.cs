@@ -28,6 +28,9 @@ namespace PlayitPlugin.Core
         /// <summary>True while the user has stopped the agent. The panel then offers to start it.</summary>
         public required bool AgentStoppedByUser { get; init; }
 
+        /// <summary>True unless the user turned off moving tunnels to the ports AMP gives their games.</summary>
+        public required bool RemapPorts { get; init; }
+
         public string? AgentLastExit { get; init; }
 
         public required string PluginVersion { get; init; }
@@ -95,7 +98,15 @@ namespace PlayitPlugin.Core
 
         /// <summary>The tunnel's page on playit.gg.</summary>
         public string? ConfigureUrl { get; init; }
+
+        /// <summary>True when the tunnel forwards to another local port than the one AMP gives the game.</summary>
+        public bool PortMismatch { get; init; }
+
+        /// <summary>Set while the tunnel is moved to the game's port, and after that failed.</summary>
+        public PortUpdateView? PortUpdate { get; init; }
     }
+
+    public sealed record PortUpdateView(bool Failed, string Message);
 
     /// <summary>The Bedrock help: each Geyser in this AMP install and what setting it up for playit changes.</summary>
     public sealed class BedrockHelpView

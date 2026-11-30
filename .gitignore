@@ -4,6 +4,6 @@ dist/
 .vs/
 *.user
 
-# AMP assemblies are proprietary build-time references. scripts/fetch-amp-refs.sh recreates them.
+# AMP assemblies are proprietary build-time references. scripts/build.sh recreates them.
 lib/*
 !lib/.gitkeep

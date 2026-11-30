@@ -69,12 +69,12 @@ namespace PlayitPlugin.Tests
             var instances = new FakeInstances();
 
             /* no Geyser in the install */
-            using (var service = ConnectedService([bedrockServer], NetherNetTunnelOn(19156, token), instances))
+            using (var service = ConnectedService([bedrockServer], NetherNetTunnelFor(geyserServer, token), instances))
             {
                 Assert.Equal("Missing", BedrockRow(await service.GetStateAsync(fresh: true)).BedrockGeyser);
             }
 
-            using (var service = ConnectedService([bedrockServer, geyserServer], NetherNetTunnelOn(19156, token), instances))
+            using (var service = ConnectedService([bedrockServer, geyserServer], NetherNetTunnelFor(geyserServer, token), instances))
             {
                 /* Geyser with a tunnel, but its config points elsewhere */
                 Assert.Equal("NotSetUp", BedrockRow(await service.GetStateAsync(fresh: true)).BedrockGeyser);
@@ -125,9 +125,10 @@ namespace PlayitPlugin.Tests
             return service;
         }
 
-        private static FakePlayit NetherNetTunnelOn(int localPort, string token)
+        /// <summary>The NetherNet tunnel the plugin created for <paramref name="geyser"/>.</summary>
+        private static FakePlayit NetherNetTunnelFor(GamePort geyser, string token)
         {
-            var config = $$"""{ "fields": [ { "name": "local_port", "value": "{{localPort}}" } ] }""";
+            var config = $$"""{ "fields": [ { "name": "local_port", "value": "{{geyser.Port}}" }, { "name": "amp_id", "value": "{{geyser.Key}}" } ] }""";
             return new FakePlayit()
                 .Respond("/v1/agents/rundata", FakePlayit.Success($$"""
                     { "agent_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",

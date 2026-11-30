@@ -43,6 +43,7 @@ namespace PlayitPlugin.Core
             var tunnels = tunnelList.Tunnels.Select(listed =>
             {
                 var run = allocated.GetValueOrDefault(listed.Id);
+                var config = listed.Origin.Details.ConfigData ?? new AgentConfig([]);
                 return new PlayitTunnel
                 {
                     Id = listed.Id,
@@ -50,7 +51,9 @@ namespace PlayitPlugin.Core
                     TunnelType = listed.TunnelType,
                     PortType = listed.PortType,
                     PortCount = listed.PortCount,
-                    LocalPort = listed.Origin.Details.ConfigData?.LocalPort,
+                    LocalPort = config.LocalPort,
+                    AmpId = config.AmpId,
+                    Config = config,
                     Address = run == null ? null : PublicAddress(listed.TunnelType, run.DisplayAddress, listed.PublicAllocations.FirstOrDefault(a => a.Type == "PortAllocation")?.Details.Port),
                     Problem = DescribeProblem(listed, run, pending.GetValueOrDefault(listed.Id)),
                     NetherNetToken = listed.NethernetToken,
@@ -67,6 +70,8 @@ namespace PlayitPlugin.Core
                 PortType = run.PortType,
                 PortCount = run.PortCount,
                 LocalPort = run.AgentConfig.LocalPort,
+                AmpId = run.AgentConfig.AmpId,
+                Config = run.AgentConfig,
                 Address = PublicAddress(run.TunnelType, run.DisplayAddress, null),
                 Problem = run.DisabledReason,
             }));

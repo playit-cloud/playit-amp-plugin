@@ -86,7 +86,7 @@ namespace PlayitPlugin.Core
 
         public async Task<ClaimSetupState> ClaimSetupAsync(string code, string version, CancellationToken cancel)
         {
-            var data = await CallAsync("/claim/setup", new ClaimSetupRequest(code, "self-managed", version), null, cancel).ConfigureAwait(false);
+            var data = await CallAsync("/claim/setup", new ClaimSetupRequest(code, "self-managed", version, AmpAgentVariant.Released.AgentVariantId), null, cancel).ConfigureAwait(false);
             return PlayitJson.Read<ClaimSetupState>(data);
         }
 
@@ -108,6 +108,11 @@ namespace PlayitPlugin.Core
         {
             var data = await CallAsync("/v1/tunnels/create", plan.ToRequest(), secret, cancel).ConfigureAwait(false);
             return PlayitJson.Read<CreatedTunnel>(data).Id;
+        }
+
+        internal async Task SetTunnelConfigAsync(string secret, Guid tunnelId, AgentConfig config, CancellationToken cancel)
+        {
+            await CallAsync("/v1/tunnels/config", new TunnelConfigRequest(tunnelId, null, config), secret, cancel).ConfigureAwait(false);
         }
 
         private async Task<JsonElement> CallAsync(string path, object body, string? secret, CancellationToken cancel)

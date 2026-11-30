@@ -26,7 +26,7 @@ namespace PlayitPlugin.Tests
                   "agent_config": { "fields": [ { "name": "local_port", "value": "25565" } ] }, "disabled_reason": null },
                 { "id": "44444444-4444-4444-4444-444444444444", "internal_id": 4, "name": "Valheim", "display_address": "v.ply.gg:41000",
                   "port_type": "udp", "port_count": 2, "tunnel_type": "valheim", "tunnel_type_display": "Valheim",
-                  "agent_config": { "fields": [ { "name": "local_port", "value": "2456" } ] }, "disabled_reason": null },
+                  "agent_config": { "fields": [ { "name": "local_port", "value": "2456" }, { "name": "amp_id", "value": "c6b22539663f40d4959773533fb2625e/GenericModule.App.Ports.$GamePort" } ] }, "disabled_reason": null },
                 { "id": "66666666-6666-6666-6666-666666666666", "internal_id": 6, "name": "Geyser", "display_address": "geyser.ply.gg:51234",
                   "port_type": "udp", "port_count": 1, "tunnel_type": "nethernet", "tunnel_type_display": "NetherNet",
                   "agent_config": { "fields": [ { "name": "local_port", "value": "19156" } ] }, "disabled_reason": null }
@@ -48,7 +48,7 @@ namespace PlayitPlugin.Tests
               "tunnels": [
                 { "id": "11111111-1111-1111-1111-111111111111", "name": "Survival", "tunnel_type": "minecraft-java", "port_type": "tcp", "port_count": 1,
                   "user_enabled": true, "offline_reasons": null, "public_allocations": [ { "type": "PortAllocation", "details": { "alloc_id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "ip_hostname": "x.ply.gg", "auto_domain": "survival.gl.joinmc.link", "ip": "147.185.221.1", "port": 45678, "port_count": 1, "port_type": "tcp" } } ],
-                  "origin": { "type": "agent", "details": { "agent_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "config_data": { "fields": [ { "name": "local_ip", "value": "127.0.0.1" }, { "name": "local_port", "value": "25565" } ] } } } },
+                  "origin": { "type": "agent", "details": { "agent_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "config_data": { "fields": [ { "name": "local_ip", "value": "127.0.0.1" }, { "name": "local_port", "value": "25565" }, { "name": "amp_id", "value": "5a3733d8cfdf47b781a403bc6df7cd47/MinecraftModule.Minecraft.PortNumber" } ] } } } },
                 { "id": "22222222-2222-2222-2222-222222222222", "name": "Palworld", "tunnel_type": "palworld", "port_type": "udp", "port_count": 1,
                   "user_enabled": true, "offline_reasons": [ "PublicAllocationPending" ], "public_allocations": [],
                   "origin": { "type": "agent", "details": { "agent_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "config_data": { "fields": [ { "name": "local_port", "value": "8211" } ] } } } },
@@ -106,21 +106,18 @@ namespace PlayitPlugin.Tests
         }
 
         [Fact]
-        public void MatchesTunnelsToGamePortsByLocalPortAndProtocol()
+        public void ReadsTheAmpPortEachTunnelWasCreatedFor()
         {
-            var tunnels = Snapshot().Tunnels;
-            PlayitTunnel? For(int port, PortType protocol) => tunnels.FirstOrDefault(t => t.Covers(port, protocol));
+            var snapshot = Snapshot();
 
-            /* Minecraft's TCP+UDP port is covered by the TCP-only minecraft-java tunnel */
-            Assert.Equal(Allocated, For(25565, PortType.Both)?.Id);
+            /* from the tunnel list's config */
+            Assert.Equal("5a3733d8cfdf47b781a403bc6df7cd47/MinecraftModule.Minecraft.PortNumber", Tunnel(snapshot, Allocated).AmpId);
 
-            /* a UDP port on the same number is a different port */
-            Assert.Null(For(25565, PortType.Udp));
+            /* from rundata, for a tunnel the list doesn't have yet */
+            Assert.Equal("c6b22539663f40d4959773533fb2625e/GenericModule.App.Ports.$GamePort", Tunnel(snapshot, RunDataOnly).AmpId);
 
-            /* Valheim's two-port tunnel covers the game port and the query port after it, and nothing past that */
-            Assert.Equal(RunDataOnly, For(2456, PortType.Udp)?.Id);
-            Assert.Equal(RunDataOnly, For(2457, PortType.Udp)?.Id);
-            Assert.Null(For(2458, PortType.Udp));
+            /* a tunnel made without the plugin belongs to no AMP port */
+            Assert.Null(Tunnel(snapshot, Pending).AmpId);
         }
 
         [Fact]
@@ -136,14 +133,6 @@ namespace PlayitPlugin.Tests
             var nullName = JsonNode.Parse(RunData)!;
             nullName["tunnels"]![0]!["name"] = null;
             Assert.Throws<PlayitApiException>(() => AgentSnapshot.FromApi(Element(nullName), Element(TunnelList)));
-        }
-
-        [Fact]
-        public void TunnelWithoutLocalPortMatchesNothing()
-        {
-            var tunnel = new PlayitTunnel { Id = Guid.NewGuid(), PortType = PortType.Both, PortCount = 1, LocalPort = null };
-
-            Assert.False(tunnel.Covers(25565, PortType.Tcp));
         }
 
         private static AgentSnapshot Snapshot()

@@ -30,11 +30,13 @@
 
   <ItemGroup>
     <None Include="WebRoot/**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The agent variant playitd registers as. scripts/build.sh adds the plugin's version to it for publishing. -->
+    <EmbeddedResource Include="../../agent-schema-release.json" LogicalName="agent-schema-release.json" />
   </ItemGroup>
 
   <Target Name="CheckAmpRefs" BeforeTargets="ResolveAssemblyReferences">
     <Error Condition="!Exists('$(LibDir)ModuleShared.dll') Or !Exists('$(LibDir)InstanceManagerPlugin.dll')"
-           Text="AMP reference assemblies are missing from lib/. Run scripts/fetch-amp-refs.sh first." />
+           Text="AMP reference assemblies are missing from lib/. Run scripts/build.sh first." />
   </Target>
 
 </Project>

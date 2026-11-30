@@ -91,6 +91,20 @@ namespace PlayitPlugin
             return await _plugin.Service.RestartGeyserAsync(RowKey ?? "").ConfigureAwait(false);
         }
 
+        [JSONMethod("Turn moving tunnels to the ports AMP gives their games on or off.", "ActionView")]
+        [RequiresPermissions(TunnelPermissions.Manage)]
+        public object SetRemapPorts(bool Enabled)
+        {
+            return _plugin.Service.SetRemapPorts(Enabled);
+        }
+
+        [JSONMethod("Move a row's tunnel to the port AMP gives its game. Identified by the Key from GetState.", "ActionView")]
+        [RequiresPermissions(TunnelPermissions.Manage)]
+        public async Task<object> UpdateTunnelPort(string RowKey)
+        {
+            return await _plugin.Service.UpdateTunnelPortAsync(RowKey ?? "").ConfigureAwait(false);
+        }
+
         [JSONMethod("Create a playit tunnel for a row, identified by the Key from GetState. Geyser rows also set up Geyser.", "ActionView")]
         [RequiresPermissions(TunnelPermissions.Manage)]
         public async Task<object> CreateTunnel(string RowKey)

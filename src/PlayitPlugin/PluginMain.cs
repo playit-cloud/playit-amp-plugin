@@ -43,12 +43,19 @@ namespace PlayitPlugin
         public override Task PostInitAsync()
         {
             var version = typeof(PluginMain).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
-            var paths = new PluginPaths(Path.Combine(_instance.InstanceDirectory, "playit"), _instance.InstanceId);
-            Directory.CreateDirectory(paths.DataDirectory);
+            var dataDirectory = Path.Combine(_instance.InstanceDirectory, "playit");
+            Directory.CreateDirectory(dataDirectory);
+            var endpoints = PlayitEndpoints.Load(dataDirectory);
+            var paths = new PluginPaths(dataDirectory, _instance.InstanceId, endpoints);
 
             var log = new AmpLog(_log);
+            if (!endpoints.IsProduction)
+            {
+                log.Warning($"Using playit API {endpoints.ApiBase} and website {endpoints.WebBase} from {PlayitEndpoints.OverrideFile}.");
+            }
+
             _http = PlayitApi.CreateHttpClient($"playit-amp-plugin/{version}");
-            _service = new PlayitService(paths, PlayitEndpoints.FromEnvironment(), _http, new AmpGamePortSource(_features, log), new AmpInstanceRestarter(_features, _tokens), log, version);
+            _service = new PlayitService(paths, endpoints, _http, new AmpGamePortSource(_features, log), new AmpInstanceRestarter(_features, _tokens), log, version);
 
             /* AMP has no plugin shutdown hook. Without this, playitd outlives AMP until the next start kills it. */
             AppDomain.CurrentDomain.ProcessExit += (_, _) => _service.Dispose();

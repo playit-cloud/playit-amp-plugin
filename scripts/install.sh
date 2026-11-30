@@ -7,7 +7,7 @@
 # Set ADS_INSTANCE to pick one when the machine has several ADS instances.
 set -euo pipefail
 
-# scripts/compile.sh fills these in, so each release's script installs that release's zip.
+# scripts/build.sh fills these in, so each release's script installs that release's zip.
 VERSION="@VERSION@"
 ZIP_SHA256="@ZIP_SHA256@"
 ZIP_URL="https://github.com/playit-cloud/playit-amp-plugin/releases/download/v$VERSION/PlayitPlugin-$VERSION.zip"

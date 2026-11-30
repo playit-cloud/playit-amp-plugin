@@ -31,7 +31,9 @@ namespace PlayitPlugin.Core
         private const int OutputLineLength = 300;
 
         private readonly PluginPaths _paths;
+        private readonly PlayitEndpoints _endpoints;
         private readonly IPluginLog _log;
+        private readonly string _pluginVersion;
         private readonly object _sync = new();
         private readonly Queue<string> _output = new();
 
@@ -41,10 +43,12 @@ namespace PlayitPlugin.Core
         private AgentProcessState _state = AgentProcessState.Stopped;
         private string? _lastExit;
 
-        public AgentProcess(PluginPaths paths, IPluginLog log)
+        public AgentProcess(PluginPaths paths, PlayitEndpoints endpoints, IPluginLog log, string pluginVersion)
         {
             _paths = paths;
+            _endpoints = endpoints;
             _log = log;
+            _pluginVersion = pluginVersion;
         }
 
         public AgentProcessState State
@@ -192,6 +196,10 @@ namespace PlayitPlugin.Core
             start.ArgumentList.Add(_paths.SocketPath);
             start.ArgumentList.Add("--log-path");
             start.ArgumentList.Add(_paths.LogFile);
+            File.WriteAllText(_paths.VersionOverridesFile, AmpAgentVariant.Released.ToVersionOverrides(_pluginVersion));
+            start.ArgumentList.Add("--version-overrides");
+            start.ArgumentList.Add(_paths.VersionOverridesFile);
+            start.Environment["API_BASE"] = _endpoints.ApiBaseForAgent;
 
             var process = new Process { StartInfo = start };
             process.OutputDataReceived += (_, line) => AddOutput(line.Data);

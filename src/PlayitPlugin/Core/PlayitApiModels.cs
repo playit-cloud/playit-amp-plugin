@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -48,7 +49,8 @@ namespace PlayitPlugin.Core
 
     internal sealed record NoParameters;
 
-    internal sealed record ClaimSetupRequest(string Code, string AgentType, string Version);
+    /// <summary>VariantId lets the claim page name the agent "AMP" before playitd registers.</summary>
+    internal sealed record ClaimSetupRequest(string Code, string AgentType, string Version, Guid VariantId);
 
     internal sealed record ClaimExchangeRequest(string Code);
 
@@ -66,6 +68,9 @@ namespace PlayitPlugin.Core
     internal sealed record TunnelOriginRequest(string Type, AgentOriginRequest Data);
 
     internal sealed record AgentOriginRequest(Guid? AgentId, AgentConfig Config);
+
+    /// <summary>api2's ReqTunnelsConfigV1. The new config replaces every field of the old one.</summary>
+    internal sealed record TunnelConfigRequest(Guid TunnelId, Guid? NewAgentId, AgentConfig NewConfig);
 
     /* /v1/agents/rundata: api2's AgentRunDataV1 */
 
@@ -127,6 +132,17 @@ namespace PlayitPlugin.Core
 
                 return null;
             }
+        }
+
+        /// <summary>The <see cref="TunnelPlan.Key"/> of the AMP port the plugin created the tunnel for.</summary>
+        [JsonIgnore]
+        public string? AmpId => Fields.FirstOrDefault(setting => setting.Name == TunnelPlan.AmpIdField)?.Value;
+
+        /// <summary>This config, forwarding to <paramref name="port"/>. Its other fields stay.</summary>
+        public AgentConfig WithLocalPort(int port)
+        {
+            var value = port.ToString(CultureInfo.InvariantCulture);
+            return new AgentConfig([.. Fields.Where(setting => setting.Name != "local_port"), new AgentConfigField("local_port", value)]);
         }
     }
 

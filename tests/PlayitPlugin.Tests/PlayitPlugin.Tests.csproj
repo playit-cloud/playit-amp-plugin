@@ -11,6 +11,7 @@
   <!-- Compiles the AMP-independent sources directly, so tests run without AMP's assemblies. -->
   <ItemGroup>
     <Compile Include="../../src/PlayitPlugin/Core/**/*.cs" LinkBase="Core" />
+    <EmbeddedResource Include="../../agent-schema-release.json" LogicalName="agent-schema-release.json" />
   </ItemGroup>
 
   <ItemGroup>

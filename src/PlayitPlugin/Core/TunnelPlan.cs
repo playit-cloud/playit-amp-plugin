@@ -12,7 +12,16 @@ namespace PlayitPlugin.Core
     /// <summary>A tunnel an AMP instance needs, and the /v1/tunnels/create request for it.</summary>
     public sealed class TunnelPlan
     {
-        /// <summary>Identifies the plan in CreateTunnel calls. It is the key of the AMP port the tunnel forwards to.</summary>
+        /// <summary>
+        /// The tunnel config field holding <see cref="Key"/>. It ties a tunnel to its AMP port after AMP moves the
+        /// port. The AMP agent variant's schema in agent-schema-release.json defines it.
+        /// </summary>
+        public const string AmpIdField = "amp_id";
+
+        /// <summary>
+        /// Identifies the plan in CreateTunnel calls, and its tunnel through <see cref="AmpIdField"/>. It is the key
+        /// of the AMP port the tunnel forwards to.
+        /// </summary>
         public required string Key { get; init; }
 
         public required Guid InstanceId { get; init; }
@@ -61,6 +70,7 @@ namespace PlayitPlugin.Core
             [
                 new AgentConfigField("local_ip", LocalIp),
                 new AgentConfigField("local_port", LocalPort.ToString(CultureInfo.InvariantCulture)),
+                new AgentConfigField(AmpIdField, Key),
             ]);
 
             /* global is the only region every account may use. Users can move the tunnel on playit.gg. */

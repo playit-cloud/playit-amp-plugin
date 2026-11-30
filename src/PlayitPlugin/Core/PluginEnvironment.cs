@@ -32,16 +32,35 @@ namespace PlayitPlugin.Core
     }
 
     /// <summary>
-    /// playit's API and website. API_BASE is the variable playitd reads, so one setting points both the plugin and
-    /// its agent at a development API.
+    /// playit's API and website. A development install points the plugin and its playitd at other servers with
+    /// endpoints.json in the plugin's folder:
+    /// <code>{ "api_base": "http://127.0.0.1:8080", "web_base": "http://localhost:3000" }</code>
     /// </summary>
     public sealed record PlayitEndpoints(Uri ApiBase, Uri WebBase)
     {
-        public static PlayitEndpoints FromEnvironment()
+        public const string OverrideFile = "endpoints.json";
+
+        public static readonly PlayitEndpoints Production = new(new Uri("https://api.playit.gg"), new Uri("https://playit.gg"));
+
+        public bool IsProduction => this == Production;
+
+        /// <summary>The value playitd reads from API_BASE, which it joins to paths without a separator.</summary>
+        public string ApiBaseForAgent => ApiBase.ToString().TrimEnd('/');
+
+        /// <summary>
+        /// Production, unless <see cref="OverrideFile"/> in <paramref name="dataDirectory"/> names other servers.
+        /// A broken file throws, so a development install never falls back to production unnoticed.
+        /// </summary>
+        public static PlayitEndpoints Load(string dataDirectory)
         {
-            return new PlayitEndpoints(
-                UriFromEnvironment("API_BASE", "https://api.playit.gg"),
-                UriFromEnvironment("PLAYIT_WEB_BASE", "https://playit.gg"));
+            var file = Path.Combine(dataDirectory, OverrideFile);
+            if (!File.Exists(file))
+            {
+                return Production;
+            }
+
+            var overrides = PlayitJson.Deserialize<EndpointsFile>(File.ReadAllText(file));
+            return new PlayitEndpoints(HttpUri(overrides.ApiBase, file), HttpUri(overrides.WebBase, file));
         }
 
         public string ClaimUrl(string code)
@@ -54,30 +73,39 @@ namespace PlayitPlugin.Core
             return new Uri(WebBase, $"/account/tunnels/{tunnelId}").ToString();
         }
 
-        private static Uri UriFromEnvironment(string name, string fallback)
+        private static Uri HttpUri(Uri uri, string file)
         {
-            var value = Environment.GetEnvironmentVariable(name);
-            return Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http"
+            return uri.IsAbsoluteUri && uri.Scheme is "https" or "http"
                 ? uri
-                : new Uri(fallback);
+                : throw new InvalidDataException($"{file}: {uri} is not an http or https URL.");
         }
+
+        private sealed record EndpointsFile(Uri ApiBase, Uri WebBase);
     }
 
     /// <summary>Files the plugin keeps in its folder inside the ADS instance.</summary>
     public sealed class PluginPaths
     {
-        public PluginPaths(string dataDirectory, Guid instanceId)
+        private readonly PlayitEndpoints _endpoints;
+
+        public PluginPaths(string dataDirectory, Guid instanceId, PlayitEndpoints? endpoints = null)
         {
             DataDirectory = dataDirectory;
             InstanceId = instanceId;
+            _endpoints = endpoints ?? PlayitEndpoints.Production;
         }
 
         public string DataDirectory { get; }
 
         public Guid InstanceId { get; }
 
-        /// <summary>playitd's own TOML format. playitd also keeps HTTPS certificates in certs/ beside it.</summary>
-        public string SecretFile => Path.Combine(DataDirectory, "playit.toml");
+        /// <summary>
+        /// playitd's own TOML format. playitd also keeps HTTPS certificates in certs/ beside it. Another API has its
+        /// own agent, so its secret gets its own file and connecting to it never replaces the production secret.
+        /// </summary>
+        public string SecretFile => Path.Combine(
+            DataDirectory,
+            _endpoints.IsProduction ? "playit.toml" : $"playit.{_endpoints.ApiBase.Host}-{_endpoints.ApiBase.Port}.toml");
 
         public string LogFile => Path.Combine(DataDirectory, "logs", "playitd.log");
 
@@ -87,6 +115,12 @@ namespace PlayitPlugin.Core
         public string AgentStoppedFile => Path.Combine(DataDirectory, "agent-stopped");
 
         public string AgentDirectory => Path.Combine(DataDirectory, "agent");
+
+        /// <summary>The agent variant playitd registers as. JSON, because playitd picks the format by extension.</summary>
+        public string VersionOverridesFile => Path.Combine(DataDirectory, "playitd-version.json");
+
+        /// <summary>Present while the user has turned off moving tunnels to the ports AMP gives their games.</summary>
+        public string PortRemapOffFile => Path.Combine(DataDirectory, "port-remap-off");
 
         /// <summary>
         /// playitd's control socket. It must not collide with an installed playit service. On Linux it is relative

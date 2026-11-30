@@ -117,7 +117,7 @@ namespace PlayitPlugin.Tests
         {
             var plan = Assert.Single(TunnelPlanner.Plan(Instance("Minecraft", Port("Minecraft", "MinecraftModule.Minecraft.PortNumber", "Game Port", PortType.Both, 25565))));
 
-            /* mirrors api2's ReqTunnelsCreateV1 serde tags: protocol is type/details, origin is type/data */
+            /* mirrors api2's ReqTunnelsCreateV1 serde tags: protocol is type/details, origin is type/data. amp_id is the row's key. */
             var expected = JsonNode.Parse("""
                 {
                   "name": "Survival",
@@ -126,7 +126,11 @@ namespace PlayitPlugin.Tests
                     "type": "agent",
                     "data": {
                       "agent_id": null,
-                      "config": { "fields": [ { "name": "local_ip", "value": "127.0.0.1" }, { "name": "local_port", "value": "25565" } ] }
+                      "config": { "fields": [
+                        { "name": "local_ip", "value": "127.0.0.1" },
+                        { "name": "local_port", "value": "25565" },
+                        { "name": "amp_id", "value": "0f2c9e1e7a8e4ad29bfa40b3f3a6f0c1/MinecraftModule.Minecraft.PortNumber" }
+                      ] }
                     }
                   },
                   "endpoint": { "type": "region", "details": { "region": "global", "port": null } },

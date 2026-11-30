@@ -111,6 +111,31 @@ function PlayitViewModel() {
     self.cancelConnect = () => run("CancelConnect");
     self.createTunnel = (row) => run("CreateTunnel", row.Key);
     self.setUpGeyser = (row) => run("ConfigureGeyser", row.Key);
+    self.updateTunnelPort = (row) => run("UpdateTunnelPort", row.Key);
+
+    /* navigator.clipboard exists only on HTTPS and localhost, and AMP is often opened over plain HTTP */
+    self.Copied = ko.observable(null);
+    self.copyAddress = async function (row) {
+        try {
+            await navigator.clipboard.writeText(row.Address);
+        } catch {
+            const area = document.createElement("textarea");
+            area.value = row.Address;
+            document.body.appendChild(area);
+            area.select();
+            document.execCommand("copy");
+            area.remove();
+        }
+        self.Copied(row.Address);
+        setTimeout(() => self.Copied() === row.Address && self.Copied(null), 1500);
+    };
+
+    self.RemapPorts = ko.observable(true);
+    /* the box has its new state when the click arrives. Returning true keeps it, and the next refresh shows what the plugin saved. */
+    self.toggleRemapPorts = function (_, event) {
+        run("SetRemapPorts", event.target.checked);
+        return true;
+    };
 
     self.Help = ko.observable(null);
     self.HelpMessage = ko.observable(null);
@@ -197,6 +222,7 @@ function PlayitViewModel() {
         self.AccountStatus(state.AccountStatus);
         self.AgentState(state.AgentState);
         self.AgentStoppedByUser(state.AgentStoppedByUser);
+        self.RemapPorts(state.RemapPorts);
         self.AgentLastExit(state.AgentLastExit);
         self.PluginVersion(state.PluginVersion);
         self.AgentVersion(state.AgentVersion);

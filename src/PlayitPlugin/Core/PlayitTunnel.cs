@@ -35,18 +35,12 @@ namespace PlayitPlugin.Core
         public string? NetherNetToken { get; init; }
 
         /// <summary>
-        /// True when the tunnel forwards to the local port with an overlapping protocol. Multi-port tunnels also
-        /// cover the ports after LocalPort, so a Valheim tunnel on 2456 covers the query port on 2457.
+        /// The <see cref="TunnelPlan.Key"/> of the AMP port the plugin created the tunnel for, from its amp_id
+        /// config field. Rows find their tunnel by it, so a tunnel stays with its row when AMP moves the port.
         /// </summary>
-        public bool Covers(int port, PortType protocol)
-        {
-            if (LocalPort is not int localPort || !PortType.Overlaps(protocol))
-            {
-                return false;
-            }
+        public string? AmpId { get; init; }
 
-            var count = Math.Max(1, PortCount);
-            return port >= localPort && port - localPort < count;
-        }
+        /// <summary>The tunnel's agent config. Moving the tunnel to another port sends it back with only local_port changed.</summary>
+        internal AgentConfig Config { get; init; } = new([]);
     }
 }
