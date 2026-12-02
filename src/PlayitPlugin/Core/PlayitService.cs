@@ -388,14 +388,13 @@ namespace PlayitPlugin.Core
 
         private IReadOnlyList<TunnelRowView> RowsFor(IReadOnlyList<TunnelPlan> plans, AgentSnapshot? snapshot, bool remapPorts)
         {
-            var bedrock = BedrockGeyserStatusOf(plans, snapshot);
             var now = DateTime.UtcNow;
             return plans
                     .OrderBy(p => p.ServerName, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(p => p.InstanceId)
                     .ThenBy(p => p.TunnelType == null)
                     .ThenBy(p => p.LocalPort)
-                    .Select(p => ToView(p, TunnelFor(snapshot, p), plans.Count(other => other.InstanceId == p.InstanceId) > 1, bedrock, remapPorts, now))
+                    .Select(p => ToView(p, TunnelFor(snapshot, p), plans.Count(other => other.InstanceId == p.InstanceId) > 1, remapPorts, now))
                     .ToList();
         }
 
@@ -403,35 +402,6 @@ namespace PlayitPlugin.Core
         private static PlayitTunnel? TunnelFor(AgentSnapshot? snapshot, TunnelPlan plan)
         {
             return snapshot?.Tunnels.FirstOrDefault(t => t.AmpId == plan.Key);
-        }
-
-        /// <summary>
-        /// Bedrock players reach playit through any Geyser in the install, so one that is set up is enough.
-        /// Null while connected Geysers can't be checked because the tunnels haven't loaded.
-        /// </summary>
-        private BedrockGeyserStatus? BedrockGeyserStatusOf(IReadOnlyList<TunnelPlan> plans, AgentSnapshot? snapshot)
-        {
-            var geysers = plans.Where(p => p.Geyser != null).ToList();
-            if (geysers.Count == 0)
-            {
-                return BedrockGeyserStatus.Missing;
-            }
-
-            if (snapshot == null)
-            {
-                return null;
-            }
-
-            var setUp = geysers
-                .Where(p => TunnelFor(snapshot, p) is PlayitTunnel tunnel
-                    && GeyserStateOf(p.Geyser!, tunnel) == GeyserState.SetUp)
-                .ToList();
-            if (setUp.Count == 0)
-            {
-                return BedrockGeyserStatus.NotSetUp;
-            }
-
-            return setUp.Any(p => _restarter.IsRunning(p.InstanceId)) ? BedrockGeyserStatus.SetUp : BedrockGeyserStatus.NotRunning;
         }
 
         public async Task<ActionView> CreateTunnelAsync(string planKey, CancellationToken cancel)
@@ -451,11 +421,6 @@ namespace PlayitPlugin.Core
             if (plan == null)
             {
                 return ActionView.Failure("That port is no longer part of an AMP instance.");
-            }
-
-            if (!plan.CanCreate)
-            {
-                return ActionView.Failure("Bedrock players join through Geyser. See Help.");
             }
 
             if (!_creating.TryAdd(planKey, 0))
@@ -480,13 +445,7 @@ namespace PlayitPlugin.Core
                 var id = await _api.CreateTunnelAsync(secret, plan, cancel).ConfigureAwait(false);
                 InvalidateSnapshot();
                 _log.Info($"Created playit tunnel {id} ({plan.TunnelType ?? plan.PortType.Label()}) for {plan.ServerName} port {plan.LocalPort}.");
-                if (plan.Geyser == null)
-                {
-                    return ActionView.Success();
-                }
-
-                var setUp = await SetUpGeyserAsync(secret, plan, id).ConfigureAwait(false);
-                return setUp.Ok ? setUp : ActionView.Success($"The tunnel was created, but Geyser wasn't set up: {setUp.Message}");
+                return ActionView.Success();
             }
             catch (PlayitApiException error) when (error.IsAgentKeyRejected)
             {
@@ -503,8 +462,11 @@ namespace PlayitPlugin.Core
             }
         }
 
-        /// <summary>Points a Geyser at playit, adding its tunnel first when it has none.</summary>
-        public async Task<ActionView> ConfigureGeyserAsync(string planKey, CancellationToken cancel)
+        /// <summary>
+        /// Points a Geyser at playit, adding its tunnel first when it has none. A standalone Geyser is also pointed
+        /// at the Java instance <paramref name="javaKey"/>, since nothing else tells it where to forward players.
+        /// </summary>
+        public async Task<ActionView> ConfigureGeyserAsync(string planKey, string? javaKey, CancellationToken cancel)
         {
             string? secret;
             lock (_sync)
@@ -517,19 +479,36 @@ namespace PlayitPlugin.Core
                 return ActionView.Failure("Connect to playit.gg first.");
             }
 
-            var plan = TunnelPlanner.Plan(_ports.GetGamePorts()).FirstOrDefault(p => p.Key == planKey && p.Geyser != null);
+            var plans = TunnelPlanner.Plan(_ports.GetGamePorts());
+            var plan = plans.FirstOrDefault(p => p.Key == planKey && p.Geyser != null);
             if (plan == null)
             {
                 return ActionView.Failure("That Geyser is no longer part of an AMP instance.");
             }
 
+            JavaTarget? java = null;
+            if (plan.Geyser!.IsStandalone)
+            {
+                java = JavaInstancesOf(plans).FirstOrDefault(j => j.Key == javaKey)?.Target;
+                if (java == null)
+                {
+                    return ActionView.Failure("Select the Minecraft Java instance Geyser forwards players to.");
+                }
+            }
+
             try
             {
                 var snapshot = await GetSnapshotAsync(secret, fresh: true).ConfigureAwait(false);
-                var tunnel = TunnelFor(snapshot, plan);
-                return tunnel == null
-                    ? await CreateTunnelAsync(planKey, cancel).ConfigureAwait(false)
-                    : await SetUpGeyserAsync(secret, plan, tunnel.Id).ConfigureAwait(false);
+                if (TunnelFor(snapshot, plan) == null)
+                {
+                    var created = await CreateTunnelAsync(planKey, cancel).ConfigureAwait(false);
+                    if (!created.Ok)
+                    {
+                        return created;
+                    }
+                }
+
+                return await SetUpGeyserAsync(secret, plan, java).ConfigureAwait(false);
             }
             catch (PlayitApiException error)
             {
@@ -537,7 +516,87 @@ namespace PlayitPlugin.Core
             }
         }
 
-        /// <summary>Restarts the server a Geyser row belongs to, so Geyser loads its new config.</summary>
+        /// <summary>
+        /// The Set up Geyser dialog for a Geyser row, with the settings for Java instance <paramref name="javaKey"/>.
+        /// With no key, the Java instance config.yml already forwards to is picked, if any.
+        /// </summary>
+        public async Task<GeyserSetupView> GetGeyserSetupAsync(string planKey, string? javaKey)
+        {
+            var plans = TunnelPlanner.Plan(_ports.IsAvailable ? _ports.GetGamePorts() : []);
+            var plan = plans.FirstOrDefault(p => p.Key == planKey && p.Geyser != null);
+            if (plan == null)
+            {
+                return new GeyserSetupView { Key = planKey, InstanceName = "", HasTunnel = false, Settings = [], Problem = "That Geyser is no longer part of an AMP instance." };
+            }
+
+            string? secret;
+            lock (_sync)
+            {
+                secret = _phase == ConnectionPhase.Connected ? _secret : null;
+            }
+
+            AgentSnapshot? snapshot = null;
+            if (secret != null)
+            {
+                try
+                {
+                    snapshot = await GetSnapshotAsync(secret, fresh: false).ConfigureAwait(false);
+                }
+                catch (PlayitApiException)
+                {
+                    /* the settings still show, with the token counted as a change */
+                }
+            }
+
+            var javas = plan.Geyser!.IsStandalone ? JavaInstancesOf(plans) : null;
+            JavaInstance? java = null;
+            IReadOnlyList<GeyserSettingState> settings = [];
+            string? problem = null;
+            if (!plan.Geyser.Exists)
+            {
+                problem = $"Start {plan.ServerName} once so Geyser creates its config.";
+            }
+            else
+            {
+                try
+                {
+                    var current = javas == null ? null : plan.Geyser.Java();
+                    java = javaKey != null
+                        ? javas?.FirstOrDefault(j => j.Key == javaKey)
+                        : javas?.FirstOrDefault(j => j.Target == current) ?? (javas?.Count == 1 ? javas[0] : null);
+                    settings = plan.Geyser.Settings(TunnelFor(snapshot, plan)?.NetherNetToken, java?.Target);
+                }
+                catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException or System.IO.InvalidDataException)
+                {
+                    problem = $"Could not read {plan.Geyser.Path}: {error.Message}";
+                }
+            }
+
+            return new GeyserSetupView
+            {
+                Key = plan.Key,
+                InstanceName = plan.ServerName,
+                HasTunnel = TunnelFor(snapshot, plan) != null,
+                JavaInstances = javas?.Select(j => new JavaInstanceView(j.Key, j.Name)).ToList(),
+                JavaKey = java?.Key,
+                Settings = settings,
+                Problem = problem,
+            };
+        }
+
+        /// <summary>The Java instances a standalone Geyser can forward to: each Minecraft Java game port.</summary>
+        private static List<JavaInstance> JavaInstancesOf(IReadOnlyList<TunnelPlan> plans)
+        {
+            return plans
+                .Where(p => p.TunnelType == "minecraft-java")
+                .Select(p => new JavaInstance(p.Key, $"{p.ServerName} ({p.LocalIp}:{p.LocalPort.ToString(CultureInfo.InvariantCulture)})", new JavaTarget(p.LocalIp, p.LocalPort)))
+                .ToList();
+        }
+
+        /// <param name="Key">The Java row's key.</param>
+        private sealed record JavaInstance(string Key, string Name, JavaTarget Target);
+
+        /// <summary>Restarts, or starts, the instance a Geyser row belongs to, so Geyser loads its new config.</summary>
         public async Task<ActionView> RestartGeyserAsync(string planKey)
         {
             var plan = TunnelPlanner.Plan(_ports.GetGamePorts()).FirstOrDefault(p => p.Key == planKey && p.Geyser != null);
@@ -546,90 +605,82 @@ namespace PlayitPlugin.Core
                 return ActionView.Failure("That Geyser is no longer part of an AMP instance.");
             }
 
+            var wasRunning = _restarter.IsRunning(plan.InstanceId);
             string? problem;
             try
             {
-                problem = await _restarter.RestartAsync(plan.InstanceId).ConfigureAwait(false);
+                problem = wasRunning
+                    ? await _restarter.RestartAsync(plan.InstanceId).ConfigureAwait(false)
+                    : await _restarter.StartAsync(plan.InstanceId).ConfigureAwait(false);
             }
             catch (Exception error) when (error is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
             {
                 problem = $"AMP didn't answer: {error.Message}";
             }
 
+            var verb = wasRunning ? "restart" : "start";
             if (problem != null)
             {
-                _log.Warning($"Restarting {plan.ServerName} for its Geyser config failed: {problem}");
-                return ActionView.Failure($"Could not restart {plan.ServerName}: {problem}");
+                _log.Warning($"Could not {verb} {plan.ServerName} for its Geyser config: {problem}");
+                return ActionView.Failure($"Could not {verb} {plan.ServerName}: {problem}");
             }
 
-            _log.Info($"Restarted {plan.ServerName} so Geyser loads its playit config.");
+            _log.Info($"Asked {plan.ServerName} to {verb} so Geyser loads its playit config.");
             return ActionView.Success();
         }
 
-        /// <summary>Each Geyser in this AMP install, and what pointing it at playit changes.</summary>
-        public async Task<BedrockHelpView> GetBedrockHelpAsync()
+        /// <summary>
+        /// Points Bedrock Dedicated Server's NetherNet UDP Transport Ports at the game port alone. AMP restarts the
+        /// instance to apply it but leaves BDS stopped, so BDS is started again when it was running.
+        /// </summary>
+        public async Task<ActionView> SetUpBedrockAsync(string planKey)
         {
-            string? secret;
-            lock (_sync)
+            var plan = TunnelPlanner.Plan(_ports.GetGamePorts()).FirstOrDefault(p => p.Key == planKey && p.UdpTransportPorts != null);
+            if (plan == null)
             {
-                secret = _phase == ConnectionPhase.Connected ? _secret : null;
+                return ActionView.Failure("That Bedrock instance is no longer part of AMP.");
             }
 
-            var geysers = TunnelPlanner.Plan(_ports.IsAvailable ? _ports.GetGamePorts() : []).Where(p => p.Geyser != null).ToList();
-            AgentSnapshot? snapshot = null;
-            if (secret != null && geysers.Count > 0)
+            if (plan.BedrockState == BedrockState.SetUp)
             {
-                try
-                {
-                    snapshot = await GetSnapshotAsync(secret, fresh: false).ConfigureAwait(false);
-                }
-                catch (PlayitApiException)
-                {
-                    /* the changes still show, with the token counted as a change */
-                }
+                return ActionView.Success();
             }
 
-            var views = new List<GeyserHelpView>();
-            foreach (var plan in geysers)
+            var wasRunning = _restarter.IsRunning(plan.InstanceId);
+            string? problem;
+            try
             {
-                var tunnel = TunnelFor(snapshot, plan);
-                if (!plan.Geyser!.Exists)
-                {
-                    views.Add(new GeyserHelpView
-                    {
-                        Key = plan.Key,
-                        ServerName = plan.ServerName,
-                        HasTunnel = tunnel != null,
-                        Settings = [],
-                        Problem = $"Start {plan.ServerName} once so Geyser creates its config.",
-                    });
-                    continue;
-                }
-
-                try
-                {
-                    views.Add(new GeyserHelpView
-                    {
-                        Key = plan.Key,
-                        ServerName = plan.ServerName,
-                        HasTunnel = tunnel != null,
-                        Settings = plan.Geyser.Settings(tunnel?.NetherNetToken),
-                    });
-                }
-                catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException or System.IO.InvalidDataException)
-                {
-                    views.Add(new GeyserHelpView
-                    {
-                        Key = plan.Key,
-                        ServerName = plan.ServerName,
-                        HasTunnel = tunnel != null,
-                        Settings = [],
-                        Problem = $"Could not read {plan.Geyser!.Path}: {error.Message}",
-                    });
-                }
+                problem = await _ports.SetPortAsync(plan.UdpTransportPorts!, plan.LocalPort, count: 1).ConfigureAwait(false);
+            }
+            catch (Exception error) when (error is InvalidOperationException or System.Text.Json.JsonException)
+            {
+                problem = error.Message;
             }
 
-            return new BedrockHelpView { Geysers = views };
+            if (problem != null)
+            {
+                _log.Warning($"Moving {plan.ServerName}'s NetherNet UDP Transport Ports to {plan.LocalPort} failed: {problem}");
+                return ActionView.Failure($"AMP didn't change {plan.ServerName}'s ports: {problem}");
+            }
+
+            _log.Info($"Moved {plan.ServerName}'s NetherNet UDP Transport Ports to {plan.LocalPort}.");
+            if (!wasRunning)
+            {
+                return ActionView.Success();
+            }
+
+            try
+            {
+                problem = await _restarter.StartAsync(plan.InstanceId).ConfigureAwait(false);
+            }
+            catch (Exception error) when (error is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+            {
+                problem = $"AMP didn't answer: {error.Message}";
+            }
+
+            return problem == null
+                ? ActionView.Success()
+                : ActionView.Success($"{plan.ServerName} is set up, but didn't start again: {problem}");
         }
 
         public void Dispose()
@@ -736,13 +787,14 @@ namespace PlayitPlugin.Core
         private const string SecretRejectedMessage =
             "playit.gg no longer accepts this agent's secret. This happens when the agent is deleted on playit.gg. Connect again to set up a new agent.";
 
-        /// <summary>Writes the tunnel's NetherNet token into Geyser's config.yml.</summary>
-        private async Task<ActionView> SetUpGeyserAsync(string secret, TunnelPlan plan, Guid tunnelId)
+        /// <summary>Writes the tunnel's NetherNet token, and for a standalone Geyser its Java target, into config.yml.</summary>
+        private async Task<ActionView> SetUpGeyserAsync(string secret, TunnelPlan plan, JavaTarget? java)
         {
             /* fresh, since the token of a tunnel created moments ago isn't in the cached snapshot */
             var snapshot = await GetSnapshotAsync(secret, fresh: true).ConfigureAwait(false);
-            var token = snapshot.Tunnels.FirstOrDefault(t => t.Id == tunnelId)?.NetherNetToken;
-            if (token == null)
+            var tunnel = TunnelFor(snapshot, plan);
+            var token = tunnel?.NetherNetToken;
+            if (tunnel == null || token == null)
             {
                 return ActionView.Failure("playit.gg didn't return the tunnel's NetherNet token.");
             }
@@ -754,7 +806,7 @@ namespace PlayitPlugin.Core
 
             try
             {
-                plan.Geyser.SetUpFor(token);
+                plan.Geyser.SetUpFor(token, java);
             }
             catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException or System.IO.InvalidDataException or ArgumentException)
             {
@@ -762,7 +814,7 @@ namespace PlayitPlugin.Core
                 return ActionView.Failure($"Could not update {plan.Geyser!.Path}: {error.Message}");
             }
 
-            _log.Info($"Pointed Geyser in {plan.ServerName} at playit tunnel {tunnelId}.");
+            _log.Info($"Pointed Geyser in {plan.ServerName} at playit tunnel {tunnel.Id}.");
             return new ActionView { Ok = true, Restart = new RestartView(plan.Key, plan.ServerName, _restarter.IsRunning(plan.InstanceId)) };
         }
 
@@ -1037,7 +1089,7 @@ namespace PlayitPlugin.Core
             }
         }
 
-        private TunnelRowView ToView(TunnelPlan plan, PlayitTunnel? tunnel, bool serverHasOtherRows, BedrockGeyserStatus? bedrock, bool remapPorts, DateTime now)
+        private TunnelRowView ToView(TunnelPlan plan, PlayitTunnel? tunnel, bool serverHasOtherRows, bool remapPorts, DateTime now)
         {
             var portMismatch = tunnel?.LocalPort is int tunnelPort && tunnelPort != plan.LocalPort;
             return new TunnelRowView
@@ -1046,15 +1098,14 @@ namespace PlayitPlugin.Core
                 ServerName = plan.ServerName,
                 AppName = plan.AppName,
                 Label = plan.Label,
-                ShowsDetail = serverHasOtherRows || plan.TunnelType == null || plan.Help != null,
+                ShowsDetail = serverHasOtherRows || plan.TunnelType == null,
                 IsGameTunnel = plan.TunnelType != null,
                 Protocol = plan.PortType.Label(),
                 PortRange = plan.PortCount > 1
                     ? $"{plan.LocalPort.ToString(CultureInfo.InvariantCulture)}-{plan.LastLocalPort.ToString(CultureInfo.InvariantCulture)}"
                     : plan.LocalPort.ToString(CultureInfo.InvariantCulture),
-                CanCreate = plan.CanCreate,
-                Help = plan.Help?.ToString(),
-                BedrockGeyser = plan.Help == HelpTopic.Bedrock ? bedrock?.ToString() : null,
+                BedrockState = plan.BedrockState?.ToString(),
+                IsGeyser = plan.Geyser != null,
                 GeyserState = plan.Geyser != null && tunnel != null ? GeyserStateOf(plan.Geyser, tunnel).ToString() : null,
                 TunnelId = tunnel?.Id,
                 TunnelName = tunnel?.Name,

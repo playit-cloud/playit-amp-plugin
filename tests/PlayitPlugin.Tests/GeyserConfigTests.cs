@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using PlayitPlugin.Core;
 using Xunit;
 
@@ -90,6 +91,11 @@ namespace PlayitPlugin.Tests
             var once = File.ReadAllText(geyser.Path);
             geyser.SetUpFor(Token);
             Assert.Equal(once, File.ReadAllText(geyser.Path));
+
+            /* a standalone Geyser is also pointed at the Java instance picked for it. The missing port goes inside java. */
+            geyser.SetUpFor(Token, new JavaTarget("127.0.0.1", 25570));
+            Assert.Equal(once.Replace("java:\n  address: 127.0.0.1\n", "java:\n  address: 127.0.0.1\n  port: 25570\n"), File.ReadAllText(geyser.Path));
+            Assert.Equal(new JavaTarget("127.0.0.1", 25570), geyser.Java());
         }
 
         [Fact]
@@ -108,6 +114,14 @@ namespace PlayitPlugin.Tests
                     new GeyserSettingState("bedrock.webrtc-port", "0", "0", true),
                 ],
                 geyser.Settings(null));
+
+            /* with a Java instance picked, its address and port come first */
+            Assert.Equal(
+                [
+                    new GeyserSettingState("java.address", "127.0.0.1", "127.0.0.1", true),
+                    new GeyserSettingState("java.port", "(not set)", "25570", false),
+                ],
+                geyser.Settings(null, new JavaTarget("127.0.0.1", 25570)).Take(2));
 
             /* once set up, every setting is correct */
             geyser.SetUpFor(Token);

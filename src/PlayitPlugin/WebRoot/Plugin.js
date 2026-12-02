@@ -4,6 +4,8 @@
 const TabId = "tab_PlayitPlugin_Playit";
 const RefreshMilliseconds = 5000;
 const CallTimeoutMilliseconds = 30000;
+/* these wait while AMP restarts or starts an instance */
+const SlowCallTimeoutMilliseconds = { SetUpBedrock: 120000, RestartGeyser: 120000 };
 const viewModel = new PlayitViewModel();
 let refreshTimer = null;
 
@@ -85,7 +87,6 @@ function PlayitViewModel() {
             return;
         }
         apply(state);
-        if (self.Help() != null) { await refreshHelp(); }
     };
 
     self.Refreshing = ko.observable(false);
@@ -99,18 +100,16 @@ function PlayitViewModel() {
         }
     };
 
-    /* an open dialog follows the table, but re-renders only when its content changed */
-    async function refreshHelp() {
-        const help = await playit("GetBedrockHelp");
-        if (!help.Failed && self.Help() != null && JSON.stringify(help) !== JSON.stringify(self.Help())) {
-            self.Help(help);
-        }
-    }
-
     self.connect = () => run("Connect");
     self.cancelConnect = () => run("CancelConnect");
     self.createTunnel = (row) => run("CreateTunnel", row.Key);
-    self.setUpGeyser = (row) => run("ConfigureGeyser", row.Key);
+
+    self.setUpBedrock = async function (row) {
+        const confirmed = await UI.ShowModalAsync("Set up Bedrock", "This will update Bedrock's configuration file to use the correct port then restart the Bedrock server.",
+            UI.Icons.Question, [new UI.ModalAction("Set up", true, "bgGreen"), new UI.ModalAction("Cancel", false)]);
+        if (!confirmed) { return; }
+        await run("SetUpBedrock", row.Key);
+    };
     self.updateTunnelPort = (row) => run("UpdateTunnelPort", row.Key);
 
     /* navigator.clipboard exists only on HTTPS and localhost, and AMP is often opened over plain HTTP */
@@ -137,35 +136,45 @@ function PlayitViewModel() {
         return true;
     };
 
-    self.Help = ko.observable(null);
-    self.HelpMessage = ko.observable(null);
+    self.GeyserSetup = ko.observable(null);
+    self.GeyserJava = ko.observable(null);
+    self.GeyserSetupMessage = ko.observable(null);
+    let geyserRowKey = null;
 
-    self.openHelp = async function () {
-        self.HelpMessage(null);
-        const help = await playit("GetBedrockHelp");
-        if (!help.Failed) {
-            self.Help(help);
-        }
-        else if (!help.SessionEnded) {
-            await UI.ShowModalAsync("playit.gg", help.Message, UI.Icons.Exclamation, UI.OKActionOnly);
-        }
+    self.openGeyserSetup = async function (row) {
+        geyserRowKey = row.Key;
+        self.GeyserJava(null);
+        self.GeyserSetupMessage(null);
+        await loadGeyserSetup();
     };
 
-    self.closeHelp = () => self.Help(null);
+    self.closeGeyserSetup = () => self.GeyserSetup(null);
+
+    /* the settings differ per Java instance, so picking one reloads them */
+    self.GeyserJava.subscribe(() => { if (self.GeyserSetup()) { loadGeyserSetup(); } });
+
+    async function loadGeyserSetup() {
+        const view = await playit("GetGeyserSetup", geyserRowKey, self.GeyserJava() || "");
+        if (view.Failed) {
+            if (!view.SessionEnded) { self.GeyserSetupMessage(view.Message); }
+            return;
+        }
+        self.GeyserSetup(view);
+        if (view.JavaKey && view.JavaKey !== self.GeyserJava()) { self.GeyserJava(view.JavaKey); }
+    }
 
     /* results show in this tab's own dialogs, since AMP's dialogs open behind them */
-    self.configureGeyser = async function (geyser) {
+    self.applyGeyserSetup = async function () {
         self.Busy(true);
         try {
-            const result = await playit("ConfigureGeyser", geyser.Key);
+            const result = await playit("ConfigureGeyser", geyserRowKey, self.GeyserJava() || "");
             if (result.Restart) {
-                self.Help(null);
+                self.GeyserSetup(null);
                 openRestart(result.Restart);
                 return;
             }
-            self.HelpMessage(result.Message || (result.Ok ? null : "The action failed."));
-            const help = await playit("GetBedrockHelp");
-            if (!help.Failed) { self.Help(help); }
+            self.GeyserSetupMessage(result.Message || (result.Ok ? null : "The action failed."));
+            await loadGeyserSetup();
         }
         finally {
             self.Busy(false);
@@ -182,7 +191,7 @@ function PlayitViewModel() {
         try {
             const result = await playit("RestartGeyser", prompt.Key);
             self.Restarted(result.Ok === true);
-            self.RestartMessage(result.Ok ? `${prompt.ServerName} is restarting.` : (result.Message || "The restart failed."));
+            self.RestartMessage(result.Ok ? `${prompt.ServerName} is ${prompt.IsRunning ? "restarting" : "starting"}.` : (result.Message || "The action failed."));
         }
         finally {
             self.Busy(false);
@@ -263,7 +272,7 @@ function PlayitViewModel() {
     async function playit(method, ...args) {
         let timer;
         const timedOut = new Promise(resolve => {
-            timer = setTimeout(() => resolve({ Failed: true, Message: "AMP didn't answer in time." }), CallTimeoutMilliseconds);
+            timer = setTimeout(() => resolve({ Failed: true, Message: "AMP didn't answer in time." }), SlowCallTimeoutMilliseconds[method] ?? CallTimeoutMilliseconds);
         });
         try {
             return await Promise.race([API.PlayitPlugin[`${method}Async`](...args), timedOut]);

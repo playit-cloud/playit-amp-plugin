@@ -14,7 +14,7 @@ namespace PlayitPlugin.Core
     /// </summary>
     public sealed record AgentRelease(string AssetName, string Sha256, string FileName)
     {
-        public const string Version = "2.0.2";
+        public const string Version = "2.1.0";
 
         /// <summary>Largest playitd download accepted. Release assets are under 10 MB.</summary>
         private const long MaxDownloadBytes = 64 * 1024 * 1024;
@@ -26,9 +26,9 @@ namespace PlayitPlugin.Core
         {
             return (OperatingSystem.IsWindows(), OperatingSystem.IsLinux(), RuntimeInformation.OSArchitecture) switch
             {
-                (true, _, Architecture.X64) => new("playitd-windows-x86_64-signed.exe", "6e62da9f56a3bcf72e0c62c29e94609c847cc9b110c460f68b20035525985238", "playitd.exe"),
-                (_, true, Architecture.X64) => new("playit-linux-amd64", "9d27a8dbb4d2d8a7107fcabfa33028c789a30a64c97a36447fe4afb94e08dde9", "playitd"),
-                (_, true, Architecture.Arm64) => new("playit-linux-aarch64", "aed86fc2b82a772ca0e1d5cddec6c3123f96e12a099f7ae45aaa59a9a430a2cd", "playitd"),
+                (true, _, Architecture.X64) => new("playitd-windows-x86_64-signed.exe", "0d41b44091894fa9f4648264bf6a5dd3e11d17ba2ebcb9ebf7f5f5e0d7613fd6", "playitd.exe"),
+                (_, true, Architecture.X64) => new("playit-linux-amd64", "86f36c295f281b575269c216d58268c4ebdb7efa7fe9d012542295cc7d043e24", "playitd"),
+                (_, true, Architecture.Arm64) => new("playit-linux-aarch64", "b72725a627685e0064ba3c5ccf3ac5ba45278620e3fc1bba1bb5d9f8ec40a538", "playitd"),
                 _ => null,
             };
         }

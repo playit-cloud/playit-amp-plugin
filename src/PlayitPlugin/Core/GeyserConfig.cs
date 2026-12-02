@@ -12,6 +12,9 @@ namespace PlayitPlugin.Core
     /// <param name="Recommended">The value playit needs.</param>
     public sealed record GeyserSettingState(string Setting, string Current, string Recommended, bool IsCorrect);
 
+    /// <summary>The Minecraft Java server Geyser forwards players to, from config.yml's java section.</summary>
+    public sealed record JavaTarget(string Address, int Port);
+
     /// <summary>
     /// A Geyser config.yml. Pointing Geyser at a playit nethernet tunnel sets these bedrock keys, as playit.gg's
     /// tunnel page documents:
@@ -20,6 +23,7 @@ namespace PlayitPlugin.Core
     /// <item>NXS signaling at nethernet.playit.gg with the tunnel's token, and no STUN discovery.</item>
     /// <item>webrtc-port 0 and clone-remote-port false, where the Geyser version has them.</item>
     /// </list>
+    /// A standalone Geyser also gets the address and port of the Java server it forwards to.
     /// Edits are line based, so the rest of the file and its comments stay as they are.
     /// </summary>
     public sealed partial class GeyserConfig
@@ -92,6 +96,17 @@ namespace PlayitPlugin.Core
                 : DefaultPort;
         }
 
+        /// <summary>The Java server config.yml forwards to, or null when it names none.</summary>
+        public JavaTarget? Java()
+        {
+            var yaml = Load();
+            var address = yaml.Value("java", "address");
+            var port = yaml.Value("java", "port");
+            return address != null && int.TryParse(port, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+                ? new JavaTarget(address, number)
+                : null;
+        }
+
         /// <summary>True when Geyser would sign in to playit's signaling server with this tunnel's token.</summary>
         public bool IsSetUpFor(string token)
         {
@@ -102,11 +117,11 @@ namespace PlayitPlugin.Core
         /// Each setting playit needs, with its value now. With no token yet, the token is never correct. Token
         /// values are never included, only whether one is set.
         /// </summary>
-        public IReadOnlyList<GeyserSettingState> Settings(string? token)
+        public IReadOnlyList<GeyserSettingState> Settings(string? token, JavaTarget? java = null)
         {
             var yaml = Load();
             var states = new List<GeyserSettingState>();
-            foreach (var setting in PlayitSettings(token ?? ""))
+            foreach (var setting in PlayitSettings(token ?? "", java))
             {
                 var current = yaml.Value(setting.Path);
                 if (setting.OnlyIfPresent && current == null)
@@ -131,7 +146,7 @@ namespace PlayitPlugin.Core
         /// Points Geyser at the tunnel. The first change saves the original as config.yml.before-playit. Geyser
         /// reads config.yml at startup, so the server must restart to use it.
         /// </summary>
-        public void SetUpFor(string token)
+        public void SetUpFor(string token, JavaTarget? java = null)
         {
             if (!TokenPattern().IsMatch(token))
             {
@@ -144,7 +159,12 @@ namespace PlayitPlugin.Core
                 throw new InvalidDataException("Geyser's config.yml has no bedrock section");
             }
 
-            foreach (var setting in PlayitSettings(token))
+            if (java != null && yaml.Value("java") == null)
+            {
+                throw new InvalidDataException("Geyser's config.yml has no java section");
+            }
+
+            foreach (var setting in PlayitSettings(token, java))
             {
                 if (!setting.OnlyIfPresent || yaml.Value(setting.Path) != null)
                 {
@@ -180,10 +200,14 @@ namespace PlayitPlugin.Core
             return new YamlLines(File.ReadAllText(Path));
         }
 
-        private static Setting[] PlayitSettings(string token)
+        private static Setting[] PlayitSettings(string token, JavaTarget? java)
         {
+            Setting[] target = java == null
+                ? []
+                : [new(["java", "address"], java.Address), new(["java", "port"], java.Port.ToString(CultureInfo.InvariantCulture))];
             return
             [
+                .. target,
                 new(["bedrock", "transport"], "nethernet"),
                 new(["bedrock", "signaling", "mode"], "nxs"),
                 new(["bedrock", "signaling", "stun-discovery"], "false"),

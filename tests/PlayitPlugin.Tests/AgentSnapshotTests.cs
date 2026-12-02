@@ -97,6 +97,7 @@ namespace PlayitPlugin.Tests
             /* a game's default port is left out, any other port is shown */
             Assert.Equal("a.joinmc.link", AgentSnapshot.PublicAddress("minecraft-java", "a.joinmc.link", 25565));
             Assert.Equal("b.ply.gg", AgentSnapshot.PublicAddress("minecraft-bedrock", "b.ply.gg:19132", null));
+            Assert.Equal("d.ply.gg", AgentSnapshot.PublicAddress("nethernet-with-signaling", "d.ply.gg:51235", null));
             Assert.Equal("c.ply.gg:8211", AgentSnapshot.PublicAddress("palworld", "c.ply.gg:8211", null));
             Assert.Equal("[2001:db8::1]:41000", AgentSnapshot.PublicAddress("minecraft-java", "[2001:db8::1]:41000", null));
 

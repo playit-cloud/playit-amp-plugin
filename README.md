@@ -42,7 +42,7 @@ On Windows, follow the "Manual install" instructions.
 In AMP, choose **playit.gg** in the left menu, then **Connect to playit.gg**.
 
 Super admins can use it right away. Give other roles `Playit.Tunnel.View` or `Playit.Tunnel.Manage` under Role
-Management. Manage also lets them change Geyser's config and restart Geyser.
+Management. Manage also lets them change Geyser's config, move a Bedrock server's UDP ports, and restart those servers.
 
 ## Manual install
 

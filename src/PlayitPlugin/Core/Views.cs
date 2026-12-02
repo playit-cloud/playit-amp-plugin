@@ -73,17 +73,10 @@ namespace PlayitPlugin.Core
         /// <summary>The local port, or a range such as 2456-2457.</summary>
         public required string PortRange { get; init; }
 
-        /// <summary>False for rows that offer help instead of a tunnel.</summary>
-        public required bool CanCreate { get; init; }
+        /// <summary>A <see cref="Core.BedrockState"/> name for Bedrock Dedicated Server rows, otherwise null.</summary>
+        public string? BedrockState { get; init; }
 
-        /// <summary>A <see cref="HelpTopic"/> name for rows that offer help, otherwise null.</summary>
-        public string? Help { get; init; }
-
-        /// <summary>
-        /// For the Bedrock help row, a <see cref="BedrockGeyserStatus"/> name. Null on other rows, and while the
-        /// tunnels needed to tell haven't loaded.
-        /// </summary>
-        public string? BedrockGeyser { get; init; }
+        public required bool IsGeyser { get; init; }
 
         /// <summary>A <see cref="Core.GeyserState"/> name for Geyser rows with a tunnel, otherwise null.</summary>
         public string? GeyserState { get; init; }
@@ -108,44 +101,44 @@ namespace PlayitPlugin.Core
 
     public sealed record PortUpdateView(bool Failed, string Message);
 
-    /// <summary>The Bedrock help: each Geyser in this AMP install and what setting it up for playit changes.</summary>
-    public sealed class BedrockHelpView
+    /// <summary>The Set up Geyser dialog: what pointing a Geyser at playit changes in its config.yml.</summary>
+    public sealed class GeyserSetupView
     {
-        public required IReadOnlyList<GeyserHelpView> Geysers { get; init; }
-    }
-
-    public sealed class GeyserHelpView
-    {
-        /// <summary>The Geyser row's key, for <c>ConfigureGeyser</c>.</summary>
+        /// <summary>The Geyser row's key.</summary>
         public required string Key { get; init; }
 
-        public required string ServerName { get; init; }
+        public required string InstanceName { get; init; }
 
         public required bool HasTunnel { get; init; }
 
-        /// <summary>Each setting playit needs, and whether config.yml has it already.</summary>
-        public required IReadOnlyList<GeyserSettingState> Settings { get; init; }
+        /// <summary>
+        /// The Minecraft Java instances a standalone Geyser can forward to. Null for a Geyser plugin, which
+        /// forwards to the instance it runs in.
+        /// </summary>
+        public IReadOnlyList<JavaInstanceView>? JavaInstances { get; init; }
 
-        public bool IsSetUp => Problem == null && Settings.All(s => s.IsCorrect);
+        /// <summary>The Java instance <see cref="Settings"/> are for. Null until one is picked.</summary>
+        public string? JavaKey { get; init; }
+
+        public required IReadOnlyList<GeyserSettingState> Settings { get; init; }
 
         /// <summary>Set when config.yml couldn't be read.</summary>
         public string? Problem { get; init; }
     }
 
-    /// <summary>Whether Bedrock players can reach this AMP install through playit, which takes a Geyser.</summary>
-    public enum BedrockGeyserStatus
+    /// <param name="Key">The Java row's key.</param>
+    public sealed record JavaInstanceView(string Key, string Name);
+
+    public enum BedrockState
     {
-        /// <summary>No Geyser instance or plugin in the install.</summary>
-        Missing,
-
-        /// <summary>Geyser exists, but none has a tunnel and a config pointing at it.</summary>
-        NotSetUp,
-
-        /// <summary>At least one Geyser has a tunnel and a config pointing at it, and one of those is running.</summary>
+        /// <summary>NetherNet UDP Transport Ports is the game port alone.</summary>
         SetUp,
 
-        /// <summary>A Geyser is set up, but none that is set up is running.</summary>
-        NotRunning,
+        /// <summary>NetherNet UDP Transport Ports is another port or range. The panel offers to set it up.</summary>
+        NotSetUp,
+
+        /// <summary>The instance's AMP template has no NetherNet UDP Transport Ports.</summary>
+        NoUdpTransportPorts,
     }
 
     public enum GeyserState

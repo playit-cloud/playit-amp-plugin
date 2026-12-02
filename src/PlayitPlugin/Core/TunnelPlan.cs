@@ -3,12 +3,6 @@ using System.Globalization;
 
 namespace PlayitPlugin.Core
 {
-    public enum HelpTopic
-    {
-        /// <summary>Bedrock players reach playit through Geyser.</summary>
-        Bedrock,
-    }
-
     /// <summary>A tunnel an AMP instance needs, and the /v1/tunnels/create request for it.</summary>
     public sealed class TunnelPlan
     {
@@ -55,10 +49,21 @@ namespace PlayitPlugin.Core
         /// <summary>The Geyser this tunnel serves. Creating the tunnel points it at playit.</summary>
         public GeyserConfig? Geyser { get; init; }
 
-        /// <summary>Set for a game playit reaches another way. The row offers this help instead of a tunnel.</summary>
-        public HelpTopic? Help { get; init; }
+        /// <summary>
+        /// Bedrock Dedicated Server's "NetherNet UDP Transport Ports" in AMP. Null for other games, and for AMP
+        /// templates without the setting.
+        /// </summary>
+        public GamePort? UdpTransportPorts { get; init; }
 
-        public bool CanCreate => Help == null;
+        /// <summary>
+        /// Null for other games. The tunnel carries signaling and gameplay on one port, so BDS must take its UDP on
+        /// the game port alone.
+        /// </summary>
+        public BedrockState? BedrockState => TunnelType != TunnelPlanner.BedrockTunnelType
+            ? null
+            : UdpTransportPorts == null
+                ? Core.BedrockState.NoUdpTransportPorts
+                : UdpTransportPorts.Port == LocalPort && UdpTransportPorts.Count == 1 ? Core.BedrockState.SetUp : Core.BedrockState.NotSetUp;
 
         internal CreateTunnelRequest ToRequest()
         {

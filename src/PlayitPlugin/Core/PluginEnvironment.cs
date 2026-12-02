@@ -20,6 +20,12 @@ namespace PlayitPlugin.Core
 
         /// <summary>Null on success, otherwise why the restart failed.</summary>
         System.Threading.Tasks.Task<string?> RestartAsync(Guid instanceId);
+
+        /// <summary>
+        /// Starts the instance's application, starting the instance first when it is stopped too. Null on success,
+        /// otherwise why it didn't start.
+        /// </summary>
+        System.Threading.Tasks.Task<string?> StartAsync(Guid instanceId);
     }
 
     /// <summary>The game ports of every instance this AMP install manages.</summary>
@@ -29,6 +35,12 @@ namespace PlayitPlugin.Core
         bool IsAvailable { get; }
 
         System.Collections.Generic.IReadOnlyList<GamePort> GetGamePorts();
+
+        /// <summary>
+        /// Moves an AMP port to <paramref name="number"/>, spanning <paramref name="count"/> ports. AMP restarts the
+        /// instance to apply it. Null on success, otherwise why AMP refused.
+        /// </summary>
+        System.Threading.Tasks.Task<string?> SetPortAsync(GamePort port, int number, int count);
     }
 
     /// <summary>

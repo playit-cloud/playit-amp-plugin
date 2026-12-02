@@ -69,26 +69,33 @@ namespace PlayitPlugin
             return _plugin.Service.StartAgent();
         }
 
-        [JSONMethod("Each Geyser in this AMP install, and the config.yml settings that pointing it at playit changes.", "BedrockHelpView")]
+        [JSONMethod("The Set up Geyser dialog for a Geyser row, with the settings for a Java instance row. An empty JavaKey picks the one config.yml names.", "GeyserSetupView")]
         [RequiresPermissions(TunnelPermissions.View)]
-        public async Task<object> GetBedrockHelp()
+        public async Task<object> GetGeyserSetup(string RowKey, string JavaKey)
         {
-            return await _plugin.Service.GetBedrockHelpAsync().ConfigureAwait(false);
+            return await _plugin.Service.GetGeyserSetupAsync(RowKey ?? "", string.IsNullOrEmpty(JavaKey) ? null : JavaKey).ConfigureAwait(false);
         }
 
-        [JSONMethod("Point a Geyser at playit, adding its tunnel when it has none. Identified by the Key from GetState.", "ActionView")]
+        [JSONMethod("Point a Geyser at playit, adding its tunnel when it has none. A standalone Geyser also forwards to the Java instance row JavaKey.", "ActionView")]
         [RequiresPermissions(TunnelPermissions.Manage)]
-        public async Task<object> ConfigureGeyser(string RowKey)
+        public async Task<object> ConfigureGeyser(string RowKey, string JavaKey)
         {
             using var timeout = new CancellationTokenSource(CreateTimeout);
-            return await _plugin.Service.ConfigureGeyserAsync(RowKey ?? "", timeout.Token).ConfigureAwait(false);
+            return await _plugin.Service.ConfigureGeyserAsync(RowKey ?? "", string.IsNullOrEmpty(JavaKey) ? null : JavaKey, timeout.Token).ConfigureAwait(false);
         }
 
-        [JSONMethod("Restart the server a Geyser row belongs to, so Geyser loads its new config. Identified by the Key from GetState.", "ActionView")]
+        [JSONMethod("Restart, or start, the instance a Geyser row belongs to, so Geyser loads its new config. Identified by the Key from GetState.", "ActionView")]
         [RequiresPermissions(TunnelPermissions.Manage)]
         public async Task<object> RestartGeyser(string RowKey)
         {
             return await _plugin.Service.RestartGeyserAsync(RowKey ?? "").ConfigureAwait(false);
+        }
+
+        [JSONMethod("Move a Bedrock Dedicated Server's NetherNet UDP Transport Ports to its game port. AMP restarts the instance.", "ActionView")]
+        [RequiresPermissions(TunnelPermissions.Manage)]
+        public async Task<object> SetUpBedrock(string RowKey)
+        {
+            return await _plugin.Service.SetUpBedrockAsync(RowKey ?? "").ConfigureAwait(false);
         }
 
         [JSONMethod("Turn moving tunnels to the ports AMP gives their games on or off.", "ActionView")]

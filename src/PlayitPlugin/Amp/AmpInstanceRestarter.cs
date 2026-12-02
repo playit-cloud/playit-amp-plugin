@@ -19,6 +19,11 @@ namespace PlayitPlugin.Amp
     {
         private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
 
+        /// <summary>How long a start waits for an instance that AMP just started to open its API.</summary>
+        private const int LoginAttempts = 30;
+
+        private static readonly TimeSpan LoginRetryDelay = TimeSpan.FromSeconds(2);
+
         private readonly IFeatureManager _features;
         private readonly ITokenRequester _tokens;
 
@@ -44,7 +49,27 @@ namespace PlayitPlugin.Amp
             return instances.InstanceIsRunning(instance) && instance.AppState is ApplicationState.Ready or ApplicationState.Undefined;
         }
 
-        public async Task<string?> RestartAsync(Guid instanceId)
+        public Task<string?> RestartAsync(Guid instanceId)
+        {
+            return CallApplicationAsync(instanceId, "Core/Restart", "playit: restart after a Geyser config change", needsApplication: true);
+        }
+
+        public async Task<string?> StartAsync(Guid instanceId)
+        {
+            var (instances, instance) = Find(instanceId);
+            if (instances != null && instance != null && !instances.InstanceIsRunning(instance))
+            {
+                var started = await instances.StartInstance(instanceId).ConfigureAwait(false);
+                if (!started.Status)
+                {
+                    return started.Reason ?? "AMP didn't start the instance.";
+                }
+            }
+
+            return await CallApplicationAsync(instanceId, "Core/Start", "playit: start after a config change", needsApplication: false).ConfigureAwait(false);
+        }
+
+        private async Task<string?> CallApplicationAsync(Guid instanceId, string method, string reason, bool needsApplication)
         {
             var (instances, instance) = Find(instanceId);
             if (instance == null)
@@ -52,19 +77,19 @@ namespace PlayitPlugin.Amp
                 return "The instance no longer exists.";
             }
 
-            if (!IsRunning(instances!, instance))
+            if (needsApplication ? !IsRunning(instances!, instance) : !instances!.InstanceIsRunning(instance))
             {
                 return $"{instance.FriendlyName} isn't running.";
             }
 
-            var token = await _tokens.RequestTokenAsync("playit: restart after a Geyser config change", AsSYSTEM: true, Source: "PlayitRestart", DeleteImmediately: true, InstanceId: instanceId).ConfigureAwait(false);
+            var token = await _tokens.RequestTokenAsync(reason, AsSYSTEM: true, Source: "Playit", DeleteImmediately: true, InstanceId: instanceId).ConfigureAwait(false);
             if (string.IsNullOrEmpty(token))
             {
                 return "AMP didn't issue a login token for the instance.";
             }
 
             var api = new Uri(new Uri(instance.URL), "API/");
-            var login = await CallAsync<LoginResult>(api, "Core/Login", null, new { username = "AMP_SYSTEM", password = "", token, rememberMe = false }).ConfigureAwait(false);
+            var login = await LoginAsync(api, token).ConfigureAwait(false);
             if (!login.Success || string.IsNullOrEmpty(login.SessionID))
             {
                 return "The instance refused the login.";
@@ -72,12 +97,28 @@ namespace PlayitPlugin.Amp
 
             try
             {
-                var restart = await CallAsync<ActionOutcome>(api, "Core/Restart", login.SessionID, new { }).ConfigureAwait(false);
-                return restart.Status ? null : restart.Reason ?? "The instance refused the restart.";
+                var outcome = await CallAsync<ActionOutcome>(api, method, login.SessionID, new { }).ConfigureAwait(false);
+                return outcome.Status ? null : outcome.Reason ?? $"The instance refused {method}.";
             }
             finally
             {
                 await LogoutAsync(api, login.SessionID).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>An instance that AMP just started takes a few seconds to open its API.</summary>
+        private static async Task<LoginResult> LoginAsync(Uri api, string token)
+        {
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    return await CallAsync<LoginResult>(api, "Core/Login", null, new { username = "AMP_SYSTEM", password = "", token, rememberMe = false }).ConfigureAwait(false);
+                }
+                catch (HttpRequestException) when (attempt < LoginAttempts)
+                {
+                    await Task.Delay(LoginRetryDelay).ConfigureAwait(false);
+                }
             }
         }
 

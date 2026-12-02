@@ -31,7 +31,8 @@
                     "value_type": "String",
                     "variants": [
                         "proxy-protocol-v1",
-                        "proxy-protocol-v2"
+                        "proxy-protocol-v2",
+                        "proxy-protocol-v2-pkt"
                     ]
                 },
                 "amp_id": {
@@ -109,6 +110,113 @@
                 },
                 "tunnel_type": {
                     "details": "https",
+                    "name": "tunnel-type"
+                }
+            },
+            {
+                "schema": {
+                    "fields": {
+                        "local_ip": {
+                            "allow_null": false,
+                            "default_value": "127.0.0.1",
+                            "description": "IP or hostname",
+                            "label": "Local IP",
+                            "value_type": "String",
+                            "variants": null,
+                            "managed_externally": "shown"
+                        },
+                        "local_port": {
+                            "allow_null": true,
+                            "default_value": null,
+                            "description": null,
+                            "label": "Local Port",
+                            "value_type": "Port",
+                            "variants": null,
+                            "managed_externally": "shown"
+                        },
+                        "proxy_protocol": {
+                            "allow_null": true,
+                            "default_value": null,
+                            "description": "Send a PROXY protocol header with every UDP datagram.",
+                            "label": "Proxy Protocol",
+                            "value_type": "String",
+                            "variants": [
+                                "proxy-protocol-v2-pkt"
+                            ]
+                        },
+                        "amp_id": {
+                            "allow_null": true,
+                            "default_value": null,
+                            "description": "The AMP instance and port setting this tunnel serves",
+                            "label": "AMP ID",
+                            "value_type": "String",
+                            "variants": null,
+                            "managed_externally": "hidden"
+                        }
+                    }
+                },
+                "tunnel_type": {
+                    "details": "nethernet",
+                    "name": "tunnel-type"
+                }
+            },
+            {
+                "schema": {
+                    "fields": {
+                        "local_ip": {
+                            "allow_null": false,
+                            "default_value": "127.0.0.1",
+                            "description": "IP or hostname",
+                            "label": "Local IP",
+                            "value_type": "String",
+                            "variants": null,
+                            "managed_externally": "shown"
+                        },
+                        "local_port": {
+                            "allow_null": true,
+                            "default_value": null,
+                            "description": null,
+                            "label": "Local Port",
+                            "value_type": "Port",
+                            "variants": null,
+                            "managed_externally": "shown"
+                        },
+                        "proxy_protocol": {
+                            "allow_null": true,
+                            "default_value": null,
+                            "description": null,
+                            "label": "Proxy Protocol",
+                            "value_type": "String",
+                            "variants": [
+                                "proxy-protocol-v1",
+                                "proxy-protocol-v2",
+                                "proxy-protocol-v2-pkt"
+                            ]
+                        },
+                        "route_udp_to_outgoing_ip4": {
+                            "allow_null": false,
+                            "default_value": "true",
+                            "description": "Send UDP for a loopback Local IP to the outgoing IP of this computer",
+                            "label": "Route UDP to Outgoing IP",
+                            "value_type": "Boolean",
+                            "variants": [
+                                "false",
+                                "true"
+                            ]
+                        },
+                        "amp_id": {
+                            "allow_null": true,
+                            "default_value": null,
+                            "description": "The AMP instance and port setting this tunnel serves",
+                            "label": "AMP ID",
+                            "value_type": "String",
+                            "variants": null,
+                            "managed_externally": "hidden"
+                        }
+                    }
+                },
+                "tunnel_type": {
+                    "details": "nethernet-with-signaling",
                     "name": "tunnel-type"
                 }
             }

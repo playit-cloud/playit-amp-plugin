@@ -2,6 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Tasks;
 using InstanceManagerPlugin;
 using ModuleShared;
 using PlayitPlugin.Core;
@@ -53,6 +56,40 @@ namespace PlayitPlugin.Amp
             }
 
             return ports;
+        }
+
+        /// <summary>
+        /// Edits the port list ADS keeps for the instance, then has ADS push it to the instance. AMP's own port
+        /// editor can't do this. It changes port numbers only, and refuses ports that overlap within an instance.
+        /// </summary>
+        public async Task<string?> SetPortAsync(GamePort port, int number, int count)
+        {
+            var instances = Instances;
+            var instance = instances?.Instances.FirstOrDefault(i => i.InstanceID == port.InstanceId);
+            var separator = port.Node.LastIndexOf(".$", StringComparison.Ordinal);
+            if (instances == null || instance == null || separator < 0)
+            {
+                return "AMP no longer lists the port.";
+            }
+
+            var listNode = port.Node[..separator];
+            if (!instance.DeploymentArgs.TryGetValue(listNode, out var json))
+            {
+                return $"AMP has no {listNode} for the instance.";
+            }
+
+            var list = JsonNode.Parse(json)?.AsArray() ?? throw new JsonException($"{listNode} is null");
+            var entry = list.FirstOrDefault(p => string.Equals((string?)p?["Ref"], port.Ref, StringComparison.OrdinalIgnoreCase));
+            if (entry == null)
+            {
+                return $"{listNode} has no {port.Ref}.";
+            }
+
+            entry["Port"] = number;
+            entry["Range"] = count;
+            instance.DeploymentArgs[listNode] = list.ToJsonString();
+            var result = await instances.ReconfigureInstance(instance).ConfigureAwait(false);
+            return result.Status ? null : result.Reason ?? "AMP refused the change.";
         }
 
         /// <summary>

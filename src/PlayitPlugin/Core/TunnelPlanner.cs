@@ -12,6 +12,8 @@ namespace PlayitPlugin.Core
     /// </summary>
     public static partial class TunnelPlanner
     {
+        public const string BedrockTunnelType = "nethernet-with-signaling";
+
         private const int MaxNameLength = 64;
         private const int MinPlayitTextLength = 3;
 
@@ -25,8 +27,8 @@ namespace PlayitPlugin.Core
             /* AMP's Minecraft module only runs Java servers */
             GameProfile.ForModule("Minecraft", new GameTunnel("minecraft-java", "Minecraft Java", PortType.Tcp, 1, "PortNumber")),
             GameProfile.ForModule("Rust", new GameTunnel("rust", "Rust", PortType.Udp, 1, "Port")),
-            /* playit carries Bedrock players to Geyser, not to Bedrock Dedicated Server, so this row only offers help */
-            GameProfile.ForApp(["minecraftbedrock"], new GameTunnel("minecraft-bedrock", "Minecraft Bedrock", PortType.Udp, 1, "ServerPortv4") { Help = HelpTopic.Bedrock }),
+            /* Bedrock Dedicated Server answers signaling on TCP and plays on UDP, both on the IPv4 port */
+            GameProfile.ForApp(["minecraftbedrock"], new GameTunnel(BedrockTunnelType, "Minecraft Bedrock", PortType.Both, 1, "ServerPortv4") { UdpTransportRef = "UDPTransportPort" }),
             GameProfile.ForApp(["terraria", "tmodloader*"], new GameTunnel("terraria", "Terraria", PortType.Tcp, 1, "ApplicationPort1")),
             /* two-port types cover the query port AMP places right after the game port */
             GameProfile.ForApp(["valheim"], new GameTunnel("valheim", "Valheim", PortType.Udp, 2, "ApplicationPort1")),
@@ -162,8 +164,8 @@ namespace PlayitPlugin.Core
         /// <summary>One playit tunnel a game needs. Refs lists the template port names it may be on.</summary>
         private sealed record GameTunnel(string TunnelType, string DisplayName, PortType PortType, int PortCount, params string[] Refs)
         {
-            /// <summary>Set for a game playit reaches another way. Its row offers this help instead of a tunnel.</summary>
-            public HelpTopic? Help { get; init; }
+            /// <summary>The template port name of Bedrock Dedicated Server's NetherNet UDP Transport Ports.</summary>
+            public string? UdpTransportRef { get; init; }
         }
 
         private sealed class GameProfile
@@ -214,7 +216,7 @@ namespace PlayitPlugin.Core
                         ServerName = port.FriendlyName,
                         AppName = port.AppName,
                         Label = tunnel.DisplayName,
-                        Help = tunnel.Help,
+                        UdpTransportPorts = tunnel.UdpTransportRef == null ? null : ports.FirstOrDefault(p => string.Equals(p.Ref, tunnel.UdpTransportRef, StringComparison.OrdinalIgnoreCase)),
                         Name = TunnelName(port, _tunnels.Length > 1 ? tunnel.DisplayName : null),
                         TunnelType = tunnel.TunnelType,
                         PortType = tunnel.PortType,

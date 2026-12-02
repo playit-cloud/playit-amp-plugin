@@ -97,7 +97,7 @@ namespace PlayitPlugin.Core
             var (host, port) = SplitPort(displayAddress);
 
             /* Bedrock players join NetherNet tunnels on 19132, where playit's signaling answers. The tunnel's own port carries the game. */
-            if (tunnelType == "nethernet")
+            if (tunnelType is "nethernet" or TunnelPlanner.BedrockTunnelType)
             {
                 return host;
             }

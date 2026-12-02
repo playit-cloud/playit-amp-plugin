@@ -53,6 +53,8 @@ namespace PlayitPlugin.Tests
             public bool IsAvailable => true;
 
             public IReadOnlyList<GamePort> GetGamePorts() => [];
+
+            public Task<string?> SetPortAsync(GamePort port, int number, int count) => Task.FromResult<string?>("not in tests");
         }
 
         private sealed class NoRestarts : IInstanceRestarter
@@ -60,6 +62,8 @@ namespace PlayitPlugin.Tests
             public bool IsRunning(Guid instanceId) => false;
 
             public Task<string?> RestartAsync(Guid instanceId) => Task.FromResult<string?>("not in tests");
+
+            public Task<string?> StartAsync(Guid instanceId) => Task.FromResult<string?>("not in tests");
         }
 
         private sealed class SilentLog : IPluginLog

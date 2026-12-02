@@ -12,13 +12,13 @@ namespace PlayitPlugin.Tests
         [Fact]
         public void GamesGetTheTunnelsTheyNeed()
         {
-            /* Minecraft Bedrock as AMP's template lays it out: one row, on the IPv4 port */
+            /* Bedrock Dedicated Server as AMP's template lays it out: one row, with signaling and gameplay on the IPv4 port */
             var bedrock = Instance("Minecraft Bedrock",
                 Generic("ServerPortv4", "Server IPv4 Port", PortType.Both, 19133),
                 Generic("ServerPortv6", "Server IPv6 Port", PortType.Udp, 19154),
                 Generic("UDPTransportPort", "NetherNet UDP Transport Ports", PortType.Udp, 19134, count: 20),
                 Generic("DebuggerPort", "Debugger Port", PortType.Udp, 19155));
-            Assert.Equal([("minecraft-bedrock", 19133, 1)], Summary(bedrock));
+            Assert.Equal([("nethernet-with-signaling", 19133, 1)], Summary(bedrock));
 
             /* Terraria is TCP, which the terraria type makes free */
             Assert.Equal([("terraria", 7777, 1)], Summary(Instance("Terraria", Generic("ApplicationPort1", "Main Game Port", PortType.Tcp, 7777))));
@@ -94,10 +94,25 @@ namespace PlayitPlugin.Tests
                 Port("Minecraft", "port-19132", "Bedrock", PortType.Udp, 19132) with { IsUserDefined = true }));
             Assert.Equal([("nethernet", 19132, 1), ("minecraft-java", 25565, 1)], Summary(java));
             Assert.Equal("Survival Bedrock", java[0].Name);
+        }
 
-            /* Bedrock Dedicated Server offers help instead of a tunnel, since Bedrock players reach playit through Geyser */
-            var bedrock = Assert.Single(TunnelPlanner.Plan(Instance("Minecraft Bedrock", Generic("ServerPortv4", "Server IPv4 Port", PortType.Both, 19132))));
-            Assert.Equal((false, HelpTopic.Bedrock), (bedrock.CanCreate, bedrock.Help));
+        [Fact]
+        public void BedrockDedicatedServerTakesUdpOnTheGamePortAlone()
+        {
+            var gamePort = Generic("ServerPortv4", "Server IPv4 Port", PortType.Both, 19133);
+            BedrockState? StateWith(params GamePort[] pool) => Assert.Single(TunnelPlanner.Plan(Instance("Minecraft Bedrock", [gamePort, .. pool]))).BedrockState;
+
+            /* AMP's template default: a UDP pool after the game port */
+            Assert.Equal(BedrockState.NotSetUp, StateWith(Generic("UDPTransportPort", "NetherNet UDP Transport Ports", PortType.Udp, 19134, count: 20)));
+
+            /* a pool that starts on the game port still hands players other ports */
+            Assert.Equal(BedrockState.NotSetUp, StateWith(Generic("UDPTransportPort", "NetherNet UDP Transport Ports", PortType.Udp, 19133, count: 20)));
+
+            /* the game port alone */
+            Assert.Equal(BedrockState.SetUp, StateWith(Generic("UDPTransportPort", "NetherNet UDP Transport Ports", PortType.Udp, 19133)));
+
+            /* a template from before NetherNet has no pool to move */
+            Assert.Equal(BedrockState.NoUdpTransportPorts, StateWith());
         }
 
         [Fact]
