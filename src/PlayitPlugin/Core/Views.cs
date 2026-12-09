@@ -97,6 +97,9 @@ namespace PlayitPlugin.Core
 
         /// <summary>Set while the tunnel is moved to the game's port, and after that failed.</summary>
         public PortUpdateView? PortUpdate { get; init; }
+
+        /// <summary>A <see cref="Core.ProxyProtocolMismatch"/> name when the tunnel and the server disagree, otherwise null.</summary>
+        public string? ProxyProtocolMismatch { get; init; }
     }
 
     public sealed record PortUpdateView(bool Failed, string Message);
@@ -128,6 +131,16 @@ namespace PlayitPlugin.Core
 
     /// <param name="Key">The Java row's key.</param>
     public sealed record JavaInstanceView(string Key, string Name);
+
+    /// <summary>Either way, the server refuses the tunnel's connections, so players can't join.</summary>
+    public enum ProxyProtocolMismatch
+    {
+        /// <summary>The server expects a PROXY protocol header, and the tunnel doesn't send one.</summary>
+        ServerExpectsHeader,
+
+        /// <summary>The tunnel sends a PROXY protocol header, and the server doesn't expect one.</summary>
+        TunnelSendsHeader,
+    }
 
     public enum BedrockState
     {

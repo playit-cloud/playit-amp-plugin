@@ -46,6 +46,9 @@ namespace PlayitPlugin.Core
 
         public int LastLocalPort => LocalPort + PortCount - 1;
 
+        /// <summary>Whether the server expects a PROXY protocol header. Null when unknown, and for other games.</summary>
+        public bool? ProxyProtocol { get; init; }
+
         /// <summary>The Geyser this tunnel serves. Creating the tunnel points it at playit.</summary>
         public GeyserConfig? Geyser { get; init; }
 
@@ -76,7 +79,7 @@ namespace PlayitPlugin.Core
                 new AgentConfigField("local_ip", LocalIp),
                 new AgentConfigField("local_port", LocalPort.ToString(CultureInfo.InvariantCulture)),
                 new AgentConfigField(AmpIdField, Key),
-            ]);
+            ]).WithProxyProtocol(ProxyProtocol == true);
 
             /* global is the only region every account may use. Users can move the tunnel on playit.gg. */
             var endpoint = new Tagged("region", new RegionEndpoint("global", null));

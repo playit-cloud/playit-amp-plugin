@@ -107,6 +107,10 @@
     text-shadow: none;
 }
 
+.playitNoWrap {
+    white-space: nowrap;
+}
+
 .playitSmallButton {
     padding: 0 10px;
     font-size: 0.85em;

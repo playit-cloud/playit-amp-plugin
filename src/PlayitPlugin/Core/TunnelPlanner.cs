@@ -224,6 +224,7 @@ namespace PlayitPlugin.Core
                         SoftwareDescription = tunnel.DisplayName,
                         LocalIp = port.LocalIp,
                         LocalPort = port.Port,
+                        ProxyProtocol = port.ProxyProtocol,
                     });
                 }
 

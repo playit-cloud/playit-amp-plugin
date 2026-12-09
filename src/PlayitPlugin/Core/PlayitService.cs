@@ -629,6 +629,60 @@ namespace PlayitPlugin.Core
             return ActionView.Success();
         }
 
+        /// <summary>Sets the tunnel's proxy_protocol to what the Minecraft server's config expects.</summary>
+        public async Task<ActionView> MatchProxyProtocolAsync(string planKey)
+        {
+            string? secret;
+            lock (_sync)
+            {
+                secret = _phase == ConnectionPhase.Connected ? _secret : null;
+            }
+
+            if (secret == null)
+            {
+                return ActionView.Failure("Connect to playit.gg first.");
+            }
+
+            var plan = TunnelPlanner.Plan(_ports.GetGamePorts()).FirstOrDefault(p => p.Key == planKey);
+            if (plan?.ProxyProtocol is not bool expected)
+            {
+                return ActionView.Failure("The server's PROXY protocol setting couldn't be read.");
+            }
+
+            try
+            {
+                var tunnel = TunnelFor(await GetSnapshotAsync(secret, fresh: true).ConfigureAwait(false), plan);
+                if (tunnel == null)
+                {
+                    return ActionView.Failure("This port has no tunnel.");
+                }
+
+                if (tunnel.Config.SendsProxyProtocol == expected)
+                {
+                    return ActionView.Success();
+                }
+
+                using var timeout = new CancellationTokenSource(PortUpdateTimeout);
+                await _api.SetTunnelConfigAsync(secret, tunnel.Id, tunnel.Config.WithProxyProtocol(expected), timeout.Token).ConfigureAwait(false);
+                InvalidateSnapshot();
+                _log.Info($"Turned PROXY protocol {(expected ? "on" : "off")} for playit tunnel {tunnel.Id} of {plan.ServerName}.");
+                return ActionView.Success();
+            }
+            catch (PlayitApiException error) when (error.IsAgentKeyRejected)
+            {
+                HandleSecretRejected(secret);
+                return ActionView.Failure(SecretRejectedMessage);
+            }
+            catch (PlayitApiException error)
+            {
+                return ActionView.Failure(error.Kind == PlayitApiErrorKind.Fail ? $"playit.gg refused the change: {error.Code}" : DescribeCreateError(error));
+            }
+            catch (OperationCanceledException)
+            {
+                return ActionView.Failure("playit.gg didn't answer in time.");
+            }
+        }
+
         /// <summary>
         /// Points Bedrock Dedicated Server's NetherNet UDP Transport Ports at the game port alone. AMP restarts the
         /// instance to apply it but leaves BDS stopped, so BDS is started again when it was running.
@@ -1106,6 +1160,7 @@ namespace PlayitPlugin.Core
                     : plan.LocalPort.ToString(CultureInfo.InvariantCulture),
                 BedrockState = plan.BedrockState?.ToString(),
                 IsGeyser = plan.Geyser != null,
+                ProxyProtocolMismatch = ProxyProtocolMismatchOf(plan, tunnel)?.ToString(),
                 GeyserState = plan.Geyser != null && tunnel != null ? GeyserStateOf(plan.Geyser, tunnel).ToString() : null,
                 TunnelId = tunnel?.Id,
                 TunnelName = tunnel?.Name,
@@ -1114,6 +1169,16 @@ namespace PlayitPlugin.Core
                 ConfigureUrl = tunnel == null ? null : _endpoints.TunnelUrl(tunnel.Id),
                 PortMismatch = portMismatch,
                 PortUpdate = portMismatch ? _remapper.StatusOf(tunnel!.Id, plan.LocalPort, now, retries: remapPorts) : null,
+            };
+        }
+
+        private static ProxyProtocolMismatch? ProxyProtocolMismatchOf(TunnelPlan plan, PlayitTunnel? tunnel)
+        {
+            return (plan.ProxyProtocol, tunnel?.Config.SendsProxyProtocol) switch
+            {
+                (true, false) => ProxyProtocolMismatch.ServerExpectsHeader,
+                (false, true) => ProxyProtocolMismatch.TunnelSendsHeader,
+                _ => null,
             };
         }
 

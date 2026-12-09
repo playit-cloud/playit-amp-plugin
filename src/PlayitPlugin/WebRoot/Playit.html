@@ -75,6 +75,11 @@
                         <a href="#" data-bind="visible: !$root.RemapPorts() && $root.CanAddTunnels(), click: $root.updateTunnelPort">Update tunnel's port</a>
                     </div>
                     <div data-bind="visible: PortUpdate, css: { playitProblem: PortUpdate && PortUpdate.Failed, playitDim: PortUpdate && !PortUpdate.Failed }, text: PortUpdate && PortUpdate.Message"></div>
+                    <!-- ko if: ProxyProtocolMismatch -->
+                    <div class="playitProblem" data-bind="visible: ProxyProtocolMismatch === 'ServerExpectsHeader'"><code>proxy-protocol</code> is enabled on this server. Players can not connect until this is enabled on this tunnel.</div>
+                    <div class="playitProblem" data-bind="visible: ProxyProtocolMismatch === 'TunnelSendsHeader'"><code>proxy-protocol</code> is disabled on this server. Players can not connect until this is disabled on this tunnel.</div>
+                    <button class="bgGreen playitSmallButton playitNoWrap" data-bind="visible: $root.CanAddTunnels(), enable: !$root.Busy(), click: $root.matchProxyProtocol, text: ProxyProtocolMismatch === 'ServerExpectsHeader' ? 'Enable proxy-protocol' : 'Disable proxy-protocol'"></button>
+                    <!-- /ko -->
                     <div class="playitDim" data-bind="visible: !TunnelId">No tunnel</div>
                     <div class="playitDim" data-bind="visible: GeyserState === 'SetUp'">Geyser is configured correctly</div>
                     <div class="playitProblem" data-bind="visible: GeyserState === 'NotSetUp'">Geyser isn't set up for this tunnel</div>

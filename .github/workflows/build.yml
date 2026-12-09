@@ -53,4 +53,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" "dist/PlayitPlugin-${TAG#v}.zip" dist/install.sh --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes
+        # a moved tag replaces the files of its existing release
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "dist/PlayitPlugin-${TAG#v}.zip" dist/install.sh --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "dist/PlayitPlugin-${TAG#v}.zip" dist/install.sh --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes
+          fi

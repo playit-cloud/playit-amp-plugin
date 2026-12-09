@@ -42,6 +42,9 @@ namespace PlayitPlugin.Core
         /// <summary>The Geyser that listens on this port. Its Bedrock players need a nethernet tunnel.</summary>
         public GeyserConfig? Geyser { get; init; }
 
+        /// <summary>For a Minecraft Java server, whether it expects a PROXY protocol header. Null when unknown.</summary>
+        public bool? ProxyProtocol { get; init; }
+
         public string Key => $"{InstanceId:N}/{Node}";
 
         /// <summary>

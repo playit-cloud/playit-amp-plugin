@@ -138,6 +138,19 @@ namespace PlayitPlugin.Core
         [JsonIgnore]
         public string? AmpId => Fields.FirstOrDefault(setting => setting.Name == TunnelPlan.AmpIdField)?.Value;
 
+        /// <summary>Whether the agent sends a PROXY protocol header, of any version.</summary>
+        [JsonIgnore]
+        public bool SendsProxyProtocol => Fields.Any(setting => setting.Name == ProxyProtocolField);
+
+        /// <summary>This config, sending a PROXY protocol header or not. Its other fields stay.</summary>
+        public AgentConfig WithProxyProtocol(bool send)
+        {
+            var others = Fields.Where(setting => setting.Name != ProxyProtocolField);
+            return new AgentConfig(send ? [.. others, new AgentConfigField(ProxyProtocolField, MinecraftProxyProtocol.TunnelValue)] : [.. others]);
+        }
+
+        private const string ProxyProtocolField = "proxy_protocol";
+
         /// <summary>This config, forwarding to <paramref name="port"/>. Its other fields stay.</summary>
         public AgentConfig WithLocalPort(int port)
         {

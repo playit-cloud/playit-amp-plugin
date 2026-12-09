@@ -154,6 +154,11 @@ namespace PlayitPlugin.Tests
                 """);
             var json = JsonNode.Parse(PlayitJson.Write(plan.ToRequest()));
             Assert.True(JsonNode.DeepEquals(expected, json), json!.ToJsonString());
+
+            /* a server that expects PROXY protocol gets it from its tunnel */
+            var proxied = Assert.Single(TunnelPlanner.Plan(Instance("Minecraft", Port("Minecraft", "MinecraftModule.Minecraft.PortNumber", "Game Port", PortType.Both, 25565) with { ProxyProtocol = true })));
+            var fields = JsonNode.Parse(PlayitJson.Write(proxied.ToRequest()))!["origin"]!["data"]!["config"]!["fields"]!.AsArray();
+            Assert.Contains(fields, f => f!["name"]!.GetValue<string>() == "proxy_protocol" && f["value"]!.GetValue<string>() == "proxy-protocol-v2");
         }
 
         private static List<(string? Type, int Port, int Count)> Summary(IEnumerable<GamePort> ports)

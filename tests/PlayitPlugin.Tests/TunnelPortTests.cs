@@ -84,6 +84,39 @@ namespace PlayitPlugin.Tests
             Assert.Single(ConfigRequests(playit));
         }
 
+        [Fact]
+        public async Task TheRowOffersToMatchTheServersProxyProtocol()
+        {
+            var playit = TunnelOnOldPort();
+            using var service = ConnectedService(playit, _game with { ProxyProtocol = true });
+            service.SetRemapPorts(false);
+
+            /* the server expects a PROXY protocol header and the tunnel sends none */
+            Assert.Equal("ServerExpectsHeader", Assert.Single((await service.GetStateAsync(fresh: true)).Rows).ProxyProtocolMismatch);
+
+            /* the user's click turns it on and keeps the other fields, the old port included */
+            Assert.True((await service.MatchProxyProtocolAsync(_game.Key)).Ok);
+            var expected = JsonNode.Parse($$"""
+                {
+                  "tunnel_id": "{{TunnelId}}",
+                  "new_agent_id": null,
+                  "new_config": { "fields": [
+                    { "name": "local_ip", "value": "127.0.0.1" },
+                    { "name": "local_port", "value": "25565" },
+                    { "name": "amp_id", "value": "{{_game.Key}}" },
+                    { "name": "proxy_protocol", "value": "proxy-protocol-v2" }
+                  ] }
+                }
+                """);
+            var request = Assert.Single(ConfigRequests(playit));
+            Assert.True(JsonNode.DeepEquals(expected, JsonNode.Parse(request)), request);
+
+            /* a server with it off and a tunnel without it agree */
+            using var plain = ConnectedService(TunnelOnOldPort(), _game with { ProxyProtocol = false });
+            plain.SetRemapPorts(false);
+            Assert.Null(Assert.Single((await plain.GetStateAsync(fresh: true)).Rows).ProxyProtocolMismatch);
+        }
+
         private FakePlayit TunnelOnOldPort()
         {
             var config = $$"""{ "fields": [ { "name": "local_ip", "value": "127.0.0.1" }, { "name": "local_port", "value": "25565" }, { "name": "amp_id", "value": "{{_game.Key}}" } ] }""";
@@ -102,13 +135,13 @@ namespace PlayitPlugin.Tests
         }
 
         /// <summary>Connected to playit, with playitd left off.</summary>
-        private PlayitService ConnectedService(FakePlayit playit)
+        private PlayitService ConnectedService(FakePlayit playit, GamePort? game = null)
         {
-            var paths = new PluginPaths(_directory, Guid.NewGuid());
+            var paths = new PluginPaths(Path.Combine(_directory, Guid.NewGuid().ToString("N")), Guid.NewGuid());
             Directory.CreateDirectory(paths.DataDirectory);
             new SecretFile(paths.SecretFile).Write("0f0e0d0c0b0a09080706050403020100ffeeddccbbaa99887766554433221100");
             File.WriteAllText(paths.AgentStoppedFile, "");
-            var service = new PlayitService(paths, new PlayitEndpoints(new Uri("https://api.test"), new Uri("https://web.test")), playit.Api_Http(), new FixedPorts([_game]), new NoRestarts(), new SilentLog(), "test");
+            var service = new PlayitService(paths, new PlayitEndpoints(new Uri("https://api.test"), new Uri("https://web.test")), playit.Api_Http(), new FixedPorts([game ?? _game]), new NoRestarts(), new SilentLog(), "test");
             service.Start();
             return service;
         }

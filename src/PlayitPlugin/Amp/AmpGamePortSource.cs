@@ -47,7 +47,7 @@ namespace PlayitPlugin.Amp
                 try
                 {
                     var instancePorts = instance.GetPortUsage().Select(u => ToGamePort(instance, u)).OfType<GamePort>().ToList();
-                    ports.AddRange(WithGeyser(instance, instancePorts));
+                    ports.AddRange(WithGeyser(instance, WithProxyProtocol(instance, instancePorts)));
                 }
                 catch (Exception error)
                 {
@@ -90,6 +90,26 @@ namespace PlayitPlugin.Amp
             instance.DeploymentArgs[listNode] = list.ToJsonString();
             var result = await instances.ReconfigureInstance(instance).ConfigureAwait(false);
             return result.Status ? null : result.Reason ?? "AMP refused the change.";
+        }
+
+        /// <summary>AMP's Minecraft module runs Java servers, whose config says whether they expect PROXY protocol.</summary>
+        private List<GamePort> WithProxyProtocol(AMPInstanceBase instance, List<GamePort> ports)
+        {
+            if (!string.Equals(instance.Module, "Minecraft", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(instance.Path))
+            {
+                return ports;
+            }
+
+            try
+            {
+                var expected = MinecraftProxyProtocol.ExpectedIn(instance.Path);
+                return ports.Select(p => p with { ProxyProtocol = expected }).ToList();
+            }
+            catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException)
+            {
+                _log.Warning($"Could not read the Minecraft config in {instance.InstanceName}: {error.Message}");
+                return ports;
+            }
         }
 
         /// <summary>

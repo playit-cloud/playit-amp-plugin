@@ -91,6 +91,13 @@ namespace PlayitPlugin
             return await _plugin.Service.RestartGeyserAsync(RowKey ?? "").ConfigureAwait(false);
         }
 
+        [JSONMethod("Set a Minecraft row's tunnel to send a PROXY protocol header exactly when the server's config expects one.", "ActionView")]
+        [RequiresPermissions(TunnelPermissions.Manage)]
+        public async Task<object> MatchProxyProtocol(string RowKey)
+        {
+            return await _plugin.Service.MatchProxyProtocolAsync(RowKey ?? "").ConfigureAwait(false);
+        }
+
         [JSONMethod("Move a Bedrock Dedicated Server's NetherNet UDP Transport Ports to its game port. AMP restarts the instance.", "ActionView")]
         [RequiresPermissions(TunnelPermissions.Manage)]
         public async Task<object> SetUpBedrock(string RowKey)

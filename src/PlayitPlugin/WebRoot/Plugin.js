@@ -111,6 +111,7 @@ function PlayitViewModel() {
         await run("SetUpBedrock", row.Key);
     };
     self.updateTunnelPort = (row) => run("UpdateTunnelPort", row.Key);
+    self.matchProxyProtocol = (row) => run("MatchProxyProtocol", row.Key);
 
     /* navigator.clipboard exists only on HTTPS and localhost, and AMP is often opened over plain HTTP */
     self.Copied = ko.observable(null);
