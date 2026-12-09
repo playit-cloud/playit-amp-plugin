@@ -33,12 +33,19 @@ namespace PlayitPlugin.Core
             };
         }
 
+        /// <summary>True when a verified playitd is already in place, so starting it needs no download.</summary>
+        public async Task<bool> IsInstalledAsync(string agentDirectory, CancellationToken cancel)
+        {
+            var executable = Path.Combine(agentDirectory, Version, FileName);
+            return File.Exists(executable) && await HashFileAsync(executable, cancel).ConfigureAwait(false) == Sha256;
+        }
+
         /// <summary>Returns the path of a verified playitd, downloading it when missing or altered.</summary>
         public async Task<string> InstallAsync(string agentDirectory, HttpClient http, CancellationToken cancel)
         {
             var directory = Path.Combine(agentDirectory, Version);
             var executable = Path.Combine(directory, FileName);
-            if (File.Exists(executable) && await HashFileAsync(executable, cancel).ConfigureAwait(false) == Sha256)
+            if (await IsInstalledAsync(agentDirectory, cancel).ConfigureAwait(false))
             {
                 return executable;
             }

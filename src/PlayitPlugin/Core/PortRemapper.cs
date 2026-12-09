@@ -19,9 +19,9 @@ namespace PlayitPlugin.Core
 
         /// <summary>
         /// Records a request to move <paramref name="tunnelId"/> to <paramref name="port"/>, unless one is out or
-        /// the last one is too recent. A user's request skips the wait, but not one that is out.
+        /// the last one is too recent.
         /// </summary>
-        public bool TryBegin(Guid tunnelId, int port, DateTime now, bool byUser)
+        public bool TryBegin(Guid tunnelId, int port, DateTime now)
         {
             lock (_sync)
             {
@@ -33,7 +33,7 @@ namespace PlayitPlugin.Core
                     }
 
                     var waits = last.Error != null || last.Port == port;
-                    if (waits && !byUser && now - finishedAt < RetryDelay)
+                    if (waits && now - finishedAt < RetryDelay)
                     {
                         return false;
                     }
@@ -57,8 +57,7 @@ namespace PlayitPlugin.Core
         }
 
         /// <summary>What the panel says about moving the tunnel to <paramref name="port"/>, or null when nothing was tried.</summary>
-        /// <param name="retries">True when a failed request is tried again automatically.</param>
-        public PortUpdateView? StatusOf(Guid tunnelId, int port, DateTime now, bool retries)
+        public PortUpdateView? StatusOf(Guid tunnelId, int port, DateTime now)
         {
             lock (_sync)
             {
@@ -74,11 +73,6 @@ namespace PlayitPlugin.Core
                 }
 
                 var failed = $"Could not update the tunnel's port to {target}: {attempt.Error.TrimEnd('.')}.";
-                if (!retries)
-                {
-                    return new PortUpdateView(Failed: true, failed);
-                }
-
                 var minutes = Math.Max(1, (int)Math.Ceiling((finishedAt + RetryDelay - now).TotalMinutes));
                 var next = minutes == 1 ? "1 minute" : $"{minutes.ToString(CultureInfo.InvariantCulture)} minutes";
                 return new PortUpdateView(Failed: true, $"{failed} Trying again in {next}.");

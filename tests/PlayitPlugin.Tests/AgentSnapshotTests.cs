@@ -15,6 +15,7 @@ namespace PlayitPlugin.Tests
         private static readonly Guid RunDataOnly = Guid.Parse("44444444-4444-4444-4444-444444444444");
         private static readonly Guid Waiting = Guid.Parse("55555555-5555-5555-5555-555555555555");
         private static readonly Guid NetherNet = Guid.Parse("66666666-6666-6666-6666-666666666666");
+        private static readonly Guid AgentOverLimit = Guid.Parse("77777777-7777-7777-7777-777777777777");
 
         /* shaped like api2's AgentRunDataV1 */
         private const string RunData = """
@@ -33,7 +34,7 @@ namespace PlayitPlugin.Tests
               ],
               "pending": [
                 { "id": "22222222-2222-2222-2222-222222222222", "name": "Palworld", "tunnel_type": "palworld", "tunnel_type_display": "Palworld",
-                  "port_type": "udp", "port_count": 1, "status_msg": "Free accounts are limited to 4 UDP ports" },
+                  "port_type": "udp", "port_count": 1, "status_msg": "account over port limit" },
                 { "id": "55555555-5555-5555-5555-555555555555", "name": "Factorio", "tunnel_type": "factorio", "tunnel_type_display": "Factorio",
                   "port_type": "udp", "port_count": 1, "status_msg": "pending" }
               ],
@@ -61,7 +62,10 @@ namespace PlayitPlugin.Tests
                 { "id": "66666666-6666-6666-6666-666666666666", "name": "Geyser", "tunnel_type": "nethernet", "port_type": "udp", "port_count": 1,
                   "user_enabled": true, "offline_reasons": null, "nethernet_token": "pnx1.6.c2VjcmV0",
                   "public_allocations": [],
-                  "origin": { "type": "agent", "details": { "agent_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "config_data": { "fields": [ { "name": "local_port", "value": "19156" } ] } } } }
+                  "origin": { "type": "agent", "details": { "agent_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "config_data": { "fields": [ { "name": "local_port", "value": "19156" } ] } } } },
+                { "id": "77777777-7777-7777-7777-777777777777", "name": "Terraria", "tunnel_type": null, "port_type": "tcp", "port_count": 1,
+                  "user_enabled": true, "offline_reasons": [ "AgentOverLimit" ], "public_allocations": [],
+                  "origin": { "type": "agent", "details": { "agent_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "config_data": { "fields": [ { "name": "local_port", "value": "7777" } ] } } } }
               ]
             }
             """;
@@ -82,13 +86,16 @@ namespace PlayitPlugin.Tests
 
             /* pending: only the list knows its local port, rundata knows why it is waiting */
             var pending = Tunnel(snapshot, Pending);
-            Assert.Equal((null, 8211, "Free accounts are limited to 4 UDP ports"), (pending.Address, pending.LocalPort, pending.Problem));
+            Assert.Equal((null, 8211, "account over port limit"), (pending.Address, pending.LocalPort, pending.Problem));
 
             /* waiting for an address is the normal state of a new tunnel, not a problem */
             Assert.Equal((null, (string?)null), (Tunnel(snapshot, Waiting).Address, Tunnel(snapshot, Waiting).Problem));
 
             /* disabled on playit.gg */
             Assert.Equal("Disabled on playit.gg", Tunnel(snapshot, DisabledByUser).Problem);
+
+            /* offline reason */
+            Assert.Equal("Too many agents assigned to account", Tunnel(snapshot, AgentOverLimit).Problem);
 
             /* NetherNet: players join on Bedrock's default port, so the address has none, and the token is kept for Geyser */
             var nethernet = Tunnel(snapshot, NetherNet);
@@ -136,9 +143,28 @@ namespace PlayitPlugin.Tests
             Assert.Throws<PlayitApiException>(() => AgentSnapshot.FromApi(Element(nullName), Element(TunnelList)));
         }
 
-        private static AgentSnapshot Snapshot()
+        [Fact]
+        public void PremiumFixesLimitProblemsOnFreeAccountsOnly()
         {
-            return AgentSnapshot.FromApi(Element(RunData), Element(TunnelList));
+            /* free account: limits Premium raises link to the upgrade page */
+            var free = Snapshot();
+            Assert.True(Tunnel(free, Pending).PremiumFixesProblem);
+            Assert.True(Tunnel(free, AgentOverLimit).PremiumFixesProblem);
+
+            /* free account: problems Premium doesn't fix */
+            Assert.False(Tunnel(free, DisabledByUser).PremiumFixesProblem);
+            Assert.False(Tunnel(free, Allocated).PremiumFixesProblem);
+
+            /* Premium account: nothing to upgrade to */
+            var premium = Snapshot(hasPremium: true);
+            Assert.False(Tunnel(premium, Pending).PremiumFixesProblem);
+            Assert.False(Tunnel(premium, AgentOverLimit).PremiumFixesProblem);
+        }
+
+        private static AgentSnapshot Snapshot(bool hasPremium = false)
+        {
+            var runData = hasPremium ? RunData.Replace("\"has_premium\": false", "\"has_premium\": true") : RunData;
+            return AgentSnapshot.FromApi(Element(runData), Element(TunnelList));
         }
 
         private static JsonElement Element(string json)

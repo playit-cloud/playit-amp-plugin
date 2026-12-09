@@ -68,33 +68,15 @@ namespace PlayitPlugin.Tests
         }
 
         [Fact]
-        public async Task WithAutomaticMovesOffTheRowOffersTheMove()
-        {
-            var playit = TunnelOnOldPort();
-            using var service = ConnectedService(playit);
-            service.SetRemapPorts(false);
-
-            var state = await service.GetStateAsync(fresh: true);
-            var row = Assert.Single(state.Rows);
-            Assert.Equal((false, true, (PortUpdateView?)null), (state.RemapPorts, row.PortMismatch, row.PortUpdate));
-            Assert.Empty(ConfigRequests(playit));
-
-            /* the user's click moves it */
-            Assert.True((await service.UpdateTunnelPortAsync(_game.Key)).Ok);
-            Assert.Single(ConfigRequests(playit));
-        }
-
-        [Fact]
         public async Task TheRowOffersToMatchTheServersProxyProtocol()
         {
             var playit = TunnelOnOldPort();
-            using var service = ConnectedService(playit, _game with { ProxyProtocol = true });
-            service.SetRemapPorts(false);
+            using var service = ConnectedService(playit, _game with { Port = 25565, ProxyProtocol = true });
 
             /* the server expects a PROXY protocol header and the tunnel sends none */
             Assert.Equal("ServerExpectsHeader", Assert.Single((await service.GetStateAsync(fresh: true)).Rows).ProxyProtocolMismatch);
 
-            /* the user's click turns it on and keeps the other fields, the old port included */
+            /* the user's click turns it on and keeps the other fields */
             Assert.True((await service.MatchProxyProtocolAsync(_game.Key)).Ok);
             var expected = JsonNode.Parse($$"""
                 {
@@ -112,8 +94,7 @@ namespace PlayitPlugin.Tests
             Assert.True(JsonNode.DeepEquals(expected, JsonNode.Parse(request)), request);
 
             /* a server with it off and a tunnel without it agree */
-            using var plain = ConnectedService(TunnelOnOldPort(), _game with { ProxyProtocol = false });
-            plain.SetRemapPorts(false);
+            using var plain = ConnectedService(TunnelOnOldPort(), _game with { Port = 25565, ProxyProtocol = false });
             Assert.Null(Assert.Single((await plain.GetStateAsync(fresh: true)).Rows).ProxyProtocolMismatch);
         }
 

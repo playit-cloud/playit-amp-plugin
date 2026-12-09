@@ -25,11 +25,11 @@ namespace PlayitPlugin.Core
         /// <summary>An <see cref="AgentProcessState"/> name.</summary>
         public required string AgentState { get; init; }
 
+        /// <summary>True while the agent is starting and playitd is being downloaded first.</summary>
+        public required bool AgentDownloading { get; init; }
+
         /// <summary>True while the user has stopped the agent. The panel then offers to start it.</summary>
         public required bool AgentStoppedByUser { get; init; }
-
-        /// <summary>True unless the user turned off moving tunnels to the ports AMP gives their games.</summary>
-        public required bool RemapPorts { get; init; }
 
         public string? AgentLastExit { get; init; }
 
@@ -88,6 +88,9 @@ namespace PlayitPlugin.Core
         public string? Address { get; init; }
 
         public string? TunnelProblem { get; init; }
+
+        /// <summary>playit.gg's upgrade page, set when Premium fixes <see cref="TunnelProblem"/>.</summary>
+        public string? UpgradeUrl { get; init; }
 
         /// <summary>The tunnel's page on playit.gg.</summary>
         public string? ConfigureUrl { get; init; }

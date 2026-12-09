@@ -9,7 +9,7 @@
     <!-- AMP loads Plugins/<Name>/<Name>.dll and looks for PluginMain in namespace <Name>. -->
     <AssemblyName>PlayitPlugin</AssemblyName>
     <RootNamespace>PlayitPlugin</RootNamespace>
-    <Version>0.1.0</Version>
+    <Version>0.1.1</Version>
     <Company>playit.gg</Company>
     <Product>playit.gg for AMP</Product>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>

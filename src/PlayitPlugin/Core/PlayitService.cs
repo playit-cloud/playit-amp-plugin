@@ -50,6 +50,9 @@ namespace PlayitPlugin.Core
 
         private static readonly TimeSpan PortUpdateTimeout = TimeSpan.FromSeconds(30);
 
+        /// <summary>How much of the plugin's log View log shows.</summary>
+        private const int LogViewBytes = 256 * 1024;
+
         private readonly PluginPaths _paths;
         private readonly PlayitEndpoints _endpoints;
         private readonly HttpClient _http;
@@ -76,8 +79,12 @@ namespace PlayitPlugin.Core
         private AgentSnapshot? _snapshot;
         private DateTime _snapshotAt;
         private int _snapshotVersion;
+
+        /// <summary>True while starting the agent means downloading playitd first.</summary>
+        private volatile bool _downloadingAgent;
         private Task<AgentSnapshot>? _snapshotFetch;
         private string? _lastLogged;
+        private readonly ProblemLog _problems;
 
         public PlayitService(PluginPaths paths, PlayitEndpoints endpoints, HttpClient http, IGamePortSource ports, IInstanceRestarter restarter, IPluginLog log, string pluginVersion, ClaimTiming? claimTiming = null)
         {
@@ -88,6 +95,7 @@ namespace PlayitPlugin.Core
             _ports = ports;
             _restarter = restarter;
             _log = log;
+            _problems = new ProblemLog(log);
             _pluginVersion = pluginVersion;
             _claimTiming = claimTiming ?? ClaimTiming.Default;
             _secretFile = new SecretFile(paths.SecretFile);
@@ -229,72 +237,6 @@ namespace PlayitPlugin.Core
             return ActionView.Success();
         }
 
-        /// <summary>Turns moving tunnels to the ports AMP gives their games on or off. The choice stays across AMP restarts.</summary>
-        public ActionView SetRemapPorts(bool enabled)
-        {
-            if (enabled)
-            {
-                File.Delete(_paths.PortRemapOffFile);
-            }
-            else
-            {
-                Directory.CreateDirectory(_paths.DataDirectory);
-                File.WriteAllText(_paths.PortRemapOffFile, "");
-            }
-
-            return ActionView.Success();
-        }
-
-        /// <summary>Moves a row's tunnel to the port AMP gives its game, for when the automatic move is off or failed.</summary>
-        public async Task<ActionView> UpdateTunnelPortAsync(string planKey)
-        {
-            string? secret;
-            lock (_sync)
-            {
-                secret = _phase == ConnectionPhase.Connected ? _secret : null;
-            }
-
-            if (secret == null)
-            {
-                return ActionView.Failure("Connect to playit.gg first.");
-            }
-
-            var plan = TunnelPlanner.Plan(_ports.GetGamePorts()).FirstOrDefault(p => p.Key == planKey);
-            if (plan == null)
-            {
-                return ActionView.Failure("That port is no longer part of an AMP instance.");
-            }
-
-            AgentSnapshot snapshot;
-            try
-            {
-                snapshot = await GetSnapshotAsync(secret, fresh: true).ConfigureAwait(false);
-            }
-            catch (PlayitApiException error)
-            {
-                return ActionView.Failure($"Could not load tunnels from playit.gg: {error.Code}");
-            }
-
-            var tunnel = TunnelFor(snapshot, plan);
-            if (tunnel?.LocalPort is not int tunnelPort)
-            {
-                return ActionView.Failure("This port has no tunnel.");
-            }
-
-            if (tunnelPort == plan.LocalPort)
-            {
-                return ActionView.Success();
-            }
-
-            if (!_remapper.TryBegin(tunnel.Id, plan.LocalPort, DateTime.UtcNow, byUser: true))
-            {
-                return ActionView.Failure("The tunnel's port is already being updated.");
-            }
-
-            var problem = await MovePortAsync(secret, tunnel, plan).ConfigureAwait(false);
-            return problem == null ? ActionView.Success() : ActionView.Failure($"Could not update the tunnel's port: {problem}");
-        }
-
         /// <param name="fresh">Reads playit again instead of the copy shared by tabs for a few seconds.</param>
         public async Task<PluginStateView> GetStateAsync(bool fresh = false)
         {
@@ -323,7 +265,6 @@ namespace PlayitPlugin.Core
                 }
             }
 
-            var remapPorts = RemapPortsOn;
             AgentSnapshot? snapshot = null;
             if (phase == ConnectionPhase.Connected && secret != null)
             {
@@ -334,7 +275,7 @@ namespace PlayitPlugin.Core
                     {
                         message = "playit.gg reports this agent is not self-managed, so it can't create tunnels. Delete the agent on playit.gg, then connect again.";
                     }
-                    else if (remapPorts)
+                    else
                     {
                         StartPortUpdates(secret, plans, snapshot);
                     }
@@ -348,14 +289,11 @@ namespace PlayitPlugin.Core
                 catch (PlayitApiException error)
                 {
                     message = $"Could not load tunnels from playit.gg: {error.Code}";
-                    if (error.Kind == PlayitApiErrorKind.UnexpectedResponse)
-                    {
-                        LogOnce(message);
-                    }
+                    ReportLoadProblem(message);
                 }
                 catch (Exception error)
                 {
-                    _log.Error($"Reading tunnels from playit.gg failed: {error}");
+                    ReportLoadProblem($"Could not load tunnels from playit.gg: {error}");
                     message = $"Could not load tunnels from playit.gg: {error.Message}";
                 }
             }
@@ -373,20 +311,18 @@ namespace PlayitPlugin.Core
                 HasPremium = snapshot?.HasPremium ?? false,
                 AccountStatus = snapshot?.AccountStatus,
                 AgentState = _agent.State.ToString(),
+                AgentDownloading = _downloadingAgent,
                 AgentStoppedByUser = File.Exists(_paths.AgentStoppedFile),
-                RemapPorts = remapPorts,
                 AgentLastExit = _agent.LastExit,
                 PluginVersion = _pluginVersion,
                 AgentVersion = AgentRelease.Version,
                 Notices = snapshot?.Notices ?? [],
                 TunnelsLoaded = snapshot != null,
-                Rows = RowsFor(plans, snapshot, remapPorts),
+                Rows = RowsFor(plans, snapshot),
             };
         }
 
-        private bool RemapPortsOn => !File.Exists(_paths.PortRemapOffFile);
-
-        private IReadOnlyList<TunnelRowView> RowsFor(IReadOnlyList<TunnelPlan> plans, AgentSnapshot? snapshot, bool remapPorts)
+        private IReadOnlyList<TunnelRowView> RowsFor(IReadOnlyList<TunnelPlan> plans, AgentSnapshot? snapshot)
         {
             var now = DateTime.UtcNow;
             return plans
@@ -394,7 +330,7 @@ namespace PlayitPlugin.Core
                     .ThenBy(p => p.InstanceId)
                     .ThenBy(p => p.TunnelType == null)
                     .ThenBy(p => p.LocalPort)
-                    .Select(p => ToView(p, TunnelFor(snapshot, p), plans.Count(other => other.InstanceId == p.InstanceId) > 1, remapPorts, now))
+                    .Select(p => ToView(p, TunnelFor(snapshot, p), plans.Count(other => other.InstanceId == p.InstanceId) > 1, now))
                     .ToList();
         }
 
@@ -621,12 +557,24 @@ namespace PlayitPlugin.Core
             var verb = wasRunning ? "restart" : "start";
             if (problem != null)
             {
-                _log.Warning($"Could not {verb} {plan.ServerName} for its Geyser config: {problem}");
                 return ActionView.Failure($"Could not {verb} {plan.ServerName}: {problem}");
             }
 
             _log.Info($"Asked {plan.ServerName} to {verb} so Geyser loads its playit config.");
             return ActionView.Success();
+        }
+
+        /// <summary>The end of the plugin's log, for the tab's View log.</summary>
+        public string ReadLog()
+        {
+            try
+            {
+                return FileLog.Tail(_paths.PluginLogFile, LogViewBytes);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                return $"Could not read {_paths.PluginLogFile}: {error.Message}";
+            }
         }
 
         /// <summary>Sets the tunnel's proxy_protocol to what the Minecraft server's config expects.</summary>
@@ -646,7 +594,7 @@ namespace PlayitPlugin.Core
             var plan = TunnelPlanner.Plan(_ports.GetGamePorts()).FirstOrDefault(p => p.Key == planKey);
             if (plan?.ProxyProtocol is not bool expected)
             {
-                return ActionView.Failure("The server's PROXY protocol setting couldn't be read.");
+                return ActionView.Failure("This instance's proxy-protocol setting couldn't be read.");
             }
 
             try
@@ -665,7 +613,7 @@ namespace PlayitPlugin.Core
                 using var timeout = new CancellationTokenSource(PortUpdateTimeout);
                 await _api.SetTunnelConfigAsync(secret, tunnel.Id, tunnel.Config.WithProxyProtocol(expected), timeout.Token).ConfigureAwait(false);
                 InvalidateSnapshot();
-                _log.Info($"Turned PROXY protocol {(expected ? "on" : "off")} for playit tunnel {tunnel.Id} of {plan.ServerName}.");
+                _log.Info($"Turned proxy-protocol {(expected ? "on" : "off")} for playit tunnel {tunnel.Id} of {plan.ServerName}.");
                 return ActionView.Success();
             }
             catch (PlayitApiException error) when (error.IsAgentKeyRejected)
@@ -713,7 +661,6 @@ namespace PlayitPlugin.Core
 
             if (problem != null)
             {
-                _log.Warning($"Moving {plan.ServerName}'s NetherNet UDP Transport Ports to {plan.LocalPort} failed: {problem}");
                 return ActionView.Failure($"AMP didn't change {plan.ServerName}'s ports: {problem}");
             }
 
@@ -760,7 +707,7 @@ namespace PlayitPlugin.Core
                     secret = _phase == ConnectionPhase.Connected ? _secret : null;
                 }
 
-                if (secret == null || !RemapPortsOn || !_ports.IsAvailable)
+                if (secret == null || !_ports.IsAvailable)
                 {
                     return;
                 }
@@ -792,7 +739,7 @@ namespace PlayitPlugin.Core
             foreach (var plan in plans)
             {
                 var tunnel = TunnelFor(snapshot, plan);
-                if (tunnel?.LocalPort is int port && port != plan.LocalPort && _remapper.TryBegin(tunnel.Id, plan.LocalPort, now, byUser: false))
+                if (tunnel?.LocalPort is int port && port != plan.LocalPort && _remapper.TryBegin(tunnel.Id, plan.LocalPort, now))
                 {
                     _ = Task.Run(() => MovePortAsync(secret, tunnel, plan));
                 }
@@ -864,7 +811,6 @@ namespace PlayitPlugin.Core
             }
             catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException or System.IO.InvalidDataException or ArgumentException)
             {
-                _log.Warning($"Could not update {plan.Geyser!.Path}: {error.Message}");
                 return ActionView.Failure($"Could not update {plan.Geyser!.Path}: {error.Message}");
             }
 
@@ -940,7 +886,8 @@ namespace PlayitPlugin.Core
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(work.Cancel.Token);
                 timeout.CancelAfter(DownloadTimeout);
-                executable = await _release!.InstallAsync(_paths.AgentDirectory, _http, timeout.Token).ConfigureAwait(false);
+                _downloadingAgent = !await _release!.IsInstalledAsync(_paths.AgentDirectory, timeout.Token).ConfigureAwait(false);
+                executable = await _release.InstallAsync(_paths.AgentDirectory, _http, timeout.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (work.Cancel.IsCancellationRequested)
             {
@@ -951,6 +898,10 @@ namespace PlayitPlugin.Core
                 _log.Error($"Could not install playitd {AgentRelease.Version}: {error.Message}");
                 FinishWork(work, ConnectionPhase.Failed, $"Could not download playitd {AgentRelease.Version} from GitHub: {error.Message}");
                 return;
+            }
+            finally
+            {
+                _downloadingAgent = false;
             }
 
             if (!IsCurrent(work))
@@ -989,6 +940,8 @@ namespace PlayitPlugin.Core
             try
             {
                 var snapshot = await fetch.ConfigureAwait(false);
+                ReportLoadProblem(null);
+                _problems.Update("tunnels", snapshot.Tunnels.ToDictionary(t => t.Name == null ? $"Tunnel {t.Id}" : $"Tunnel {t.Name} ({t.Id})", t => t.Problem));
                 lock (_sync)
                 {
                     if (version == _snapshotVersion && _secret == secret)
@@ -1010,6 +963,26 @@ namespace PlayitPlugin.Core
                     }
                 }
             }
+        }
+
+        private void ReportLoadProblem(string? problem)
+        {
+            _problems.Update("load", new Dictionary<string, string?> { ["playit.gg"] = problem });
+        }
+
+        /// <summary>Logs the message the panel shows for an action, so the log holds what the user saw.</summary>
+        public ActionView LogResult(string action, ActionView result)
+        {
+            if (!result.Ok)
+            {
+                _log.Warning($"{action} failed: {result.Message}");
+            }
+            else if (result.Message != null)
+            {
+                _log.Info($"{action}: {result.Message}");
+            }
+
+            return result;
         }
 
         private void InvalidateSnapshot()
@@ -1143,7 +1116,7 @@ namespace PlayitPlugin.Core
             }
         }
 
-        private TunnelRowView ToView(TunnelPlan plan, PlayitTunnel? tunnel, bool serverHasOtherRows, bool remapPorts, DateTime now)
+        private TunnelRowView ToView(TunnelPlan plan, PlayitTunnel? tunnel, bool serverHasOtherRows, DateTime now)
         {
             var portMismatch = tunnel?.LocalPort is int tunnelPort && tunnelPort != plan.LocalPort;
             return new TunnelRowView
@@ -1166,9 +1139,10 @@ namespace PlayitPlugin.Core
                 TunnelName = tunnel?.Name,
                 Address = tunnel?.Address,
                 TunnelProblem = tunnel?.Problem,
+                UpgradeUrl = tunnel?.PremiumFixesProblem == true ? _endpoints.UpgradeUrl : null,
                 ConfigureUrl = tunnel == null ? null : _endpoints.TunnelUrl(tunnel.Id),
                 PortMismatch = portMismatch,
-                PortUpdate = portMismatch ? _remapper.StatusOf(tunnel!.Id, plan.LocalPort, now, retries: remapPorts) : null,
+                PortUpdate = portMismatch ? _remapper.StatusOf(tunnel!.Id, plan.LocalPort, now) : null,
             };
         }
 

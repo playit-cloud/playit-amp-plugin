@@ -1,9 +1,17 @@
 <div class="playitTab">
     <div class="playitHeader">
-        <div class="mat-icon">public</div>
+        <div class="playitLogo"></div>
         <div class="playitTitle">
             <a class="playitPlainLink" href="https://playit.gg" target="_blank" rel="noopener">playit.gg</a>
-            <span class="playitVersion" data-bind="visible: PluginVersion, text: 'v' + PluginVersion()"></span>
+        </div>
+        <div class="playitMenuAnchor">
+            <button class="playitIconButton playitGear" title="Menu" data-bind="click: toggleMenu, clickBubble: false">
+                <span class="mat-icon">settings</span>
+            </button>
+            <div class="playitMenu" data-bind="visible: MenuOpen">
+                <button class="playitMenuItem" data-bind="visible: CanManage() && IsConnected(), enable: !Busy(), click: menuToggleAgent, text: AgentToggleLabel"></button>
+                <button class="playitMenuItem" data-bind="click: viewLog">View log</button>
+            </div>
         </div>
     </div>
 
@@ -24,14 +32,12 @@
     </div>
 
     <div class="playitPanel" data-bind="visible: IsStarting">
-        <p>Starting the playit agent. The first start downloads it from GitHub.</p>
+        <p data-bind="text: AgentDownloading() ? 'Downloading the playit agent.' : 'Starting the playit agent.'"></p>
     </div>
 
     <div class="playitNotices" data-bind="foreach: Notices">
         <div class="playitNotice" data-bind="text: Message"></div>
     </div>
-
-    <p class="playitIntro" data-bind="visible: CanAddTunnels() && Rows().length > 0">"Add Tunnel" to create a public address for your game.</p>
 
     <table class="playitPorts" data-bind="visible: Rows().length > 0">
         <thead>
@@ -69,11 +75,11 @@
                         </button>
                     </div>
                     <div class="playitDim" data-bind="visible: TunnelId && !Address && !TunnelProblem">Waiting for an address</div>
-                    <div class="playitProblem" data-bind="visible: TunnelProblem, text: TunnelProblem"></div>
-                    <div class="playitInline" data-bind="visible: PortMismatch && !PortUpdate">
-                        <span class="playitProblem">Tunnel and game configured port do not match.</span>
-                        <a href="#" data-bind="visible: !$root.RemapPorts() && $root.CanAddTunnels(), click: $root.updateTunnelPort">Update tunnel's port</a>
+                    <div class="playitProblem" data-bind="visible: TunnelProblem">
+                        <span data-bind="text: TunnelProblem"></span>
+                        <a data-bind="visible: UpgradeUrl, attr: { href: UpgradeUrl }" target="_blank" rel="noopener">Upgrade to Premium</a>
                     </div>
+                    <div class="playitProblem" data-bind="visible: PortMismatch && !PortUpdate">Tunnel and game configured port do not match.</div>
                     <div data-bind="visible: PortUpdate, css: { playitProblem: PortUpdate && PortUpdate.Failed, playitDim: PortUpdate && !PortUpdate.Failed }, text: PortUpdate && PortUpdate.Message"></div>
                     <!-- ko if: ProxyProtocolMismatch -->
                     <div class="playitProblem" data-bind="visible: ProxyProtocolMismatch === 'ServerExpectsHeader'"><code>proxy-protocol</code> is enabled on this server. Players can not connect until this is enabled on this tunnel.</div>
@@ -87,7 +93,7 @@
                     <div class="playitProblem" data-bind="visible: GeyserState === 'NotStarted'">Start Geyser once to create its config</div>
                     <!-- /ko -->
                     <div class="playitInline" data-bind="visible: BedrockState === 'NotSetUp'">
-                        <span class="playitProblem" data-bind="text: 'Server must be configured to use port ' + PortRange + ' only'"></span>
+                        <span class="playitProblem" data-bind="text: 'Instance must be configured to use port ' + PortRange + ' only'"></span>
                         <button class="bgGreen playitSmallButton" data-bind="visible: $root.CanManage(), enable: !$root.Busy(), click: $root.setUpBedrock">Set up</button>
                     </div>
                     <div class="playitProblem" data-bind="visible: BedrockState === 'NoUdpTransportPorts'">This instance's AMP template has no NetherNet UDP Transport Ports</div>
@@ -95,7 +101,7 @@
                 <td class="playitActions">
                     <div>
                         <button data-bind="visible: IsGeyser && $root.CanAddTunnels(), enable: !$root.Busy(), click: $root.openGeyserSetup" title="Configure Geyser for a Minecraft Java instance">Set up Geyser</button>
-                        <button class="bgGreen" data-bind="visible: !TunnelId && $root.CanAddTunnels(), enable: !$root.Busy(), click: $root.createTunnel">Add tunnel</button>
+                        <button class="bgGreen" title="Create a public address for this instance." data-bind="visible: !TunnelId && $root.CanAddTunnels(), enable: !$root.Busy(), click: $root.createTunnel">Add tunnel</button>
                         <button data-bind="visible: ConfigureUrl, click: $root.configure">Configure</button>
                     </div>
                 </td>
@@ -107,7 +113,7 @@
 
     <div class="playitOverlay" data-bind="visible: GeyserSetup, click: closeGeyserSetup">
         <div class="playitDialog" data-bind="with: GeyserSetup, click: () => true, clickBubble: false">
-            <h3 data-bind="text: 'Set up Geyser in ' + InstanceName"></h3>
+            <h3>Set up Geyser</h3>
 
             <!-- ko if: JavaInstances -->
             <p data-bind="visible: JavaInstances.length === 0">No Minecraft (Java) instances found.</p>
@@ -126,8 +132,8 @@
                         <tr>
                             <td><span class="mat-icon playitCheck" data-bind="visible: IsCorrect">check</span></td>
                             <td><code data-bind="text: Setting"></code></td>
-                            <td data-bind="text: Current"></td>
-                            <td data-bind="text: Recommended"></td>
+                            <td data-bind="text: Current, css: { playitDescription: CurrentIsDescription }"></td>
+                            <td data-bind="text: Recommended, css: { playitDescription: RecommendedIsDescription }"></td>
                         </tr>
                     </tbody>
                 </table>
@@ -139,6 +145,17 @@
             <div class="playitButtons">
                 <button class="bgGreen" data-bind="visible: !Problem && (!JavaInstances || JavaInstances.length > 0), enable: !$root.Busy() && (!JavaInstances || $root.GeyserJava()), click: $root.applyGeyserSetup">Update Geyser config</button>
                 <button data-bind="click: $root.closeGeyserSetup">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="playitOverlay" data-bind="visible: LogText() !== null, click: closeLog">
+        <div class="playitDialog playitLogDialog" data-bind="click: () => true, clickBubble: false">
+            <h3>Log</h3>
+            <textarea id="playitLogText" class="playitLog" readonly data-bind="value: LogText"></textarea>
+            <div class="playitButtons">
+                <button data-bind="click: copyLog, text: Copied() === LogText() ? 'Copied' : 'Copy'"></button>
+                <button data-bind="click: closeLog">Close</button>
             </div>
         </div>
     </div>
@@ -155,15 +172,9 @@
         </div>
     </div>
 
-    <label class="playitCheckbox" data-bind="visible: IsConnected">
-        <input type="checkbox" data-bind="checked: RemapPorts, enable: CanManage() && !Busy(), click: toggleRemapPorts">
-        Automatically re-map ports when changed by AMP
-    </label>
-
     <div class="playitFooter" data-bind="visible: IsConnected">
         <span data-bind="text: AgentLabel"></span>
         <span data-bind="visible: AccountLabel, text: AccountLabel"></span>
         <span class="playitProblem" data-bind="visible: AgentState() !== 'Running' && AgentLastExit(), text: AgentLastExit"></span>
-        <button class="playitRight" data-bind="visible: CanManage, click: toggleAgent, enable: !Busy(), text: AgentToggleLabel, attr: { title: AgentToggleTitle }"></button>
     </div>
 </div>

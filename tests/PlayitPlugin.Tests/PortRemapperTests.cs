@@ -14,16 +14,16 @@ namespace PlayitPlugin.Tests
         public void ATunnelHasOneRequestOutAtATime()
         {
             var remapper = new PortRemapper();
-            Assert.True(remapper.TryBegin(Tunnel, 25570, Start, byUser: false));
+            Assert.True(remapper.TryBegin(Tunnel, 25570, Start));
 
-            /* refreshes while it is out, including a user's click and a newer port */
-            Assert.False(remapper.TryBegin(Tunnel, 25570, Start.AddSeconds(5), byUser: false));
-            Assert.False(remapper.TryBegin(Tunnel, 25571, Start.AddSeconds(5), byUser: true));
-            Assert.Equal(Updating, remapper.StatusOf(Tunnel, 25570, Start.AddSeconds(5), retries: true));
+            /* refreshes while it is out, including one for a newer port */
+            Assert.False(remapper.TryBegin(Tunnel, 25570, Start.AddSeconds(5)));
+            Assert.False(remapper.TryBegin(Tunnel, 25571, Start.AddSeconds(5)));
+            Assert.Equal(Updating, remapper.StatusOf(Tunnel, 25570, Start.AddSeconds(5)));
 
             /* AMP moved the game again after playit accepted the first move */
             remapper.Finish(Tunnel, null, Start.AddSeconds(10));
-            Assert.True(remapper.TryBegin(Tunnel, 25571, Start.AddSeconds(15), byUser: false));
+            Assert.True(remapper.TryBegin(Tunnel, 25571, Start.AddSeconds(15)));
         }
 
         [Fact]
@@ -34,41 +34,30 @@ namespace PlayitPlugin.Tests
             /* the panel says what failed, and when the next try is */
             Assert.Equal(
                 new PortUpdateView(Failed: true, "Could not update the tunnel's port to 25570: playit.gg refused the change: TunnelNotFound. Trying again in 4 minutes."),
-                remapper.StatusOf(Tunnel, 25570, Start.AddMinutes(1), retries: true));
-
-            /* with automatic moves off there is no next try */
-            Assert.Equal(
-                new PortUpdateView(Failed: true, "Could not update the tunnel's port to 25570: playit.gg refused the change: TunnelNotFound."),
-                remapper.StatusOf(Tunnel, 25570, Start.AddMinutes(1), retries: false));
+                remapper.StatusOf(Tunnel, 25570, Start.AddMinutes(1)));
 
             /* the wait holds for any port */
-            Assert.False(remapper.TryBegin(Tunnel, 25570, Start.AddMinutes(4).AddSeconds(59), byUser: false));
-            Assert.False(remapper.TryBegin(Tunnel, 25571, Start.AddMinutes(1), byUser: false));
-            Assert.True(remapper.TryBegin(Tunnel, 25570, Start.AddMinutes(5), byUser: false));
-        }
-
-        [Fact]
-        public void AUserRetriesAFailedRequestWithoutWaiting()
-        {
-            Assert.True(Failed().TryBegin(Tunnel, 25570, Start.AddSeconds(30), byUser: true));
+            Assert.False(remapper.TryBegin(Tunnel, 25570, Start.AddMinutes(4).AddSeconds(59)));
+            Assert.False(remapper.TryBegin(Tunnel, 25571, Start.AddMinutes(1)));
+            Assert.True(remapper.TryBegin(Tunnel, 25570, Start.AddMinutes(5)));
         }
 
         [Fact]
         public void AnAcceptedMoveIsNotSentAgainWhilePlayitStillShowsTheOldPort()
         {
             var remapper = new PortRemapper();
-            remapper.TryBegin(Tunnel, 25570, Start, byUser: false);
+            remapper.TryBegin(Tunnel, 25570, Start);
             remapper.Finish(Tunnel, null, Start);
 
-            Assert.False(remapper.TryBegin(Tunnel, 25570, Start.AddMinutes(1), byUser: false));
-            Assert.Equal(Updating, remapper.StatusOf(Tunnel, 25570, Start.AddMinutes(1), retries: true));
-            Assert.True(remapper.TryBegin(Tunnel, 25570, Start.AddMinutes(5), byUser: false));
+            Assert.False(remapper.TryBegin(Tunnel, 25570, Start.AddMinutes(1)));
+            Assert.Equal(Updating, remapper.StatusOf(Tunnel, 25570, Start.AddMinutes(1)));
+            Assert.True(remapper.TryBegin(Tunnel, 25570, Start.AddMinutes(5)));
         }
 
         private static PortRemapper Failed()
         {
             var remapper = new PortRemapper();
-            remapper.TryBegin(Tunnel, 25570, Start, byUser: false);
+            remapper.TryBegin(Tunnel, 25570, Start);
             remapper.Finish(Tunnel, "playit.gg refused the change: TunnelNotFound", Start);
             return remapper;
         }

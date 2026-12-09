@@ -8,9 +8,17 @@ using System.Text.RegularExpressions;
 namespace PlayitPlugin.Core
 {
     /// <param name="Setting">The key path in config.yml, such as bedrock.signaling.mode.</param>
-    /// <param name="Current">The value now, or "(not set)". Tokens show only as "set" or "(empty)".</param>
-    /// <param name="Recommended">The value playit needs.</param>
-    public sealed record GeyserSettingState(string Setting, string Current, string Recommended, bool IsCorrect);
+    /// <param name="Current">The value now, or "not set". Tokens show only as "playit token", "set" or "empty".</param>
+    /// <param name="Recommended">The value playit needs, or "playit token".</param>
+    /// <param name="CurrentIsDescription">True when Current describes the value instead of being it.</param>
+    /// <param name="RecommendedIsDescription">True when Recommended describes the value instead of being it.</param>
+    public sealed record GeyserSettingState(
+        string Setting,
+        string Current,
+        string Recommended,
+        bool IsCorrect,
+        bool CurrentIsDescription = false,
+        bool RecommendedIsDescription = false);
 
     /// <summary>The Minecraft Java server Geyser forwards players to, from config.yml's java section.</summary>
     public sealed record JavaTarget(string Address, int Port);
@@ -129,14 +137,16 @@ namespace PlayitPlugin.Core
                     continue;
                 }
 
-                var shown = setting.IsToken
-                    ? (string.IsNullOrEmpty(current) ? "(empty)" : "set")
-                    : current ?? "(not set)";
+                var (shown, described) = setting.IsToken
+                    ? (string.IsNullOrEmpty(current) ? "empty" : current == token ? "playit token" : "set", true)
+                    : (current ?? "not set", current == null);
                 states.Add(new GeyserSettingState(
                     string.Join('.', setting.Path),
                     shown.Length <= 80 ? shown : shown[..80] + "...",
                     setting.IsToken ? "playit token" : setting.Value,
-                    setting.IsToken ? token != null && current == token : setting.Matches(current)));
+                    setting.IsToken ? token != null && current == token : setting.Matches(current),
+                    CurrentIsDescription: described,
+                    RecommendedIsDescription: setting.IsToken));
             }
 
             return states;

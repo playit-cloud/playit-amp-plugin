@@ -34,6 +34,11 @@ namespace PlayitPlugin
             _plugin = plugin;
         }
 
+        private ActionView Logged(string action, ActionView result)
+        {
+            return _plugin.Service.LogResult(action, result);
+        }
+
         [JSONMethod("The playit.gg connection, and each game port with its tunnel. Fresh reads playit again instead of the shared copy.", "PluginStateView")]
         [RequiresPermissions(TunnelPermissions.View)]
         public async Task<object> GetState(bool Fresh = false)
@@ -45,28 +50,28 @@ namespace PlayitPlugin
         [RequiresPermissions(TunnelPermissions.Manage)]
         public object Connect()
         {
-            return _plugin.Service.Connect();
+            return Logged("Connect to playit.gg", _plugin.Service.Connect());
         }
 
         [JSONMethod("Stop waiting for approval on playit.gg.", "ActionView")]
         [RequiresPermissions(TunnelPermissions.Manage)]
         public object CancelConnect()
         {
-            return _plugin.Service.CancelConnect();
+            return Logged("Cancel connecting", _plugin.Service.CancelConnect());
         }
 
         [JSONMethod("Stop the playit agent. Its tunnels stop until it starts again. It stays stopped across AMP restarts.", "ActionView")]
         [RequiresPermissions(TunnelPermissions.Manage)]
         public object StopAgent()
         {
-            return _plugin.Service.StopAgent();
+            return Logged("Stop agent", _plugin.Service.StopAgent());
         }
 
         [JSONMethod("Start the playit agent after StopAgent.", "ActionView")]
         [RequiresPermissions(TunnelPermissions.Manage)]
         public object StartAgent()
         {
-            return _plugin.Service.StartAgent();
+            return Logged("Start agent", _plugin.Service.StartAgent());
         }
 
         [JSONMethod("The Set up Geyser dialog for a Geyser row, with the settings for a Java instance row. An empty JavaKey picks the one config.yml names.", "GeyserSetupView")]
@@ -81,42 +86,35 @@ namespace PlayitPlugin
         public async Task<object> ConfigureGeyser(string RowKey, string JavaKey)
         {
             using var timeout = new CancellationTokenSource(CreateTimeout);
-            return await _plugin.Service.ConfigureGeyserAsync(RowKey ?? "", string.IsNullOrEmpty(JavaKey) ? null : JavaKey, timeout.Token).ConfigureAwait(false);
+            return Logged("Set up Geyser", await _plugin.Service.ConfigureGeyserAsync(RowKey ?? "", string.IsNullOrEmpty(JavaKey) ? null : JavaKey, timeout.Token).ConfigureAwait(false));
         }
 
         [JSONMethod("Restart, or start, the instance a Geyser row belongs to, so Geyser loads its new config. Identified by the Key from GetState.", "ActionView")]
         [RequiresPermissions(TunnelPermissions.Manage)]
         public async Task<object> RestartGeyser(string RowKey)
         {
-            return await _plugin.Service.RestartGeyserAsync(RowKey ?? "").ConfigureAwait(false);
+            return Logged("Restart Geyser", await _plugin.Service.RestartGeyserAsync(RowKey ?? "").ConfigureAwait(false));
+        }
+
+        [JSONMethod("The end of the plugin's log.", "String")]
+        [RequiresPermissions(TunnelPermissions.View)]
+        public object GetLog()
+        {
+            return _plugin.Service.ReadLog();
         }
 
         [JSONMethod("Set a Minecraft row's tunnel to send a PROXY protocol header exactly when the server's config expects one.", "ActionView")]
         [RequiresPermissions(TunnelPermissions.Manage)]
         public async Task<object> MatchProxyProtocol(string RowKey)
         {
-            return await _plugin.Service.MatchProxyProtocolAsync(RowKey ?? "").ConfigureAwait(false);
+            return Logged("Change proxy-protocol", await _plugin.Service.MatchProxyProtocolAsync(RowKey ?? "").ConfigureAwait(false));
         }
 
         [JSONMethod("Move a Bedrock Dedicated Server's NetherNet UDP Transport Ports to its game port. AMP restarts the instance.", "ActionView")]
         [RequiresPermissions(TunnelPermissions.Manage)]
         public async Task<object> SetUpBedrock(string RowKey)
         {
-            return await _plugin.Service.SetUpBedrockAsync(RowKey ?? "").ConfigureAwait(false);
-        }
-
-        [JSONMethod("Turn moving tunnels to the ports AMP gives their games on or off.", "ActionView")]
-        [RequiresPermissions(TunnelPermissions.Manage)]
-        public object SetRemapPorts(bool Enabled)
-        {
-            return _plugin.Service.SetRemapPorts(Enabled);
-        }
-
-        [JSONMethod("Move a row's tunnel to the port AMP gives its game. Identified by the Key from GetState.", "ActionView")]
-        [RequiresPermissions(TunnelPermissions.Manage)]
-        public async Task<object> UpdateTunnelPort(string RowKey)
-        {
-            return await _plugin.Service.UpdateTunnelPortAsync(RowKey ?? "").ConfigureAwait(false);
+            return Logged("Set up Bedrock", await _plugin.Service.SetUpBedrockAsync(RowKey ?? "").ConfigureAwait(false));
         }
 
         [JSONMethod("Create a playit tunnel for a row, identified by the Key from GetState. Geyser rows also set up Geyser.", "ActionView")]
@@ -124,7 +122,7 @@ namespace PlayitPlugin
         public async Task<object> CreateTunnel(string RowKey)
         {
             using var timeout = new CancellationTokenSource(CreateTimeout);
-            return await _plugin.Service.CreateTunnelAsync(RowKey ?? "", timeout.Token).ConfigureAwait(false);
+            return Logged("Add tunnel", await _plugin.Service.CreateTunnelAsync(RowKey ?? "", timeout.Token).ConfigureAwait(false));
         }
     }
 }

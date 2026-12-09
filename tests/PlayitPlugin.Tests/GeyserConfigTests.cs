@@ -109,7 +109,7 @@ namespace PlayitPlugin.Tests
                     new GeyserSettingState("bedrock.transport", "nethernet", "nethernet", true),
                     new GeyserSettingState("bedrock.signaling.mode", "builtin", "nxs", false),
                     new GeyserSettingState("bedrock.signaling.stun-discovery", "true", "false", false),
-                    new GeyserSettingState("bedrock.signaling.nxs.token", "set", "playit token", false),
+                    new GeyserSettingState("bedrock.signaling.nxs.token", "set", "playit token", false, CurrentIsDescription: true, RecommendedIsDescription: true),
                     new GeyserSettingState("bedrock.signaling.nxs.endpoint", "https://signaling.example.com", "https://nethernet.playit.gg", false),
                     new GeyserSettingState("bedrock.webrtc-port", "0", "0", true),
                 ],
@@ -119,13 +119,14 @@ namespace PlayitPlugin.Tests
             Assert.Equal(
                 [
                     new GeyserSettingState("java.address", "127.0.0.1", "127.0.0.1", true),
-                    new GeyserSettingState("java.port", "(not set)", "25570", false),
+                    new GeyserSettingState("java.port", "not set", "25570", false, CurrentIsDescription: true),
                 ],
                 geyser.Settings(null, new JavaTarget("127.0.0.1", 25570)).Take(2));
 
-            /* once set up, every setting is correct */
+            /* once set up, every setting is correct, and the token shows as the playit token */
             geyser.SetUpFor(Token);
             Assert.All(geyser.Settings(Token), s => Assert.True(s.IsCorrect, s.Setting));
+            Assert.Contains(new GeyserSettingState("bedrock.signaling.nxs.token", "playit token", "playit token", true, CurrentIsDescription: true, RecommendedIsDescription: true), geyser.Settings(Token));
         }
 
         [Fact]

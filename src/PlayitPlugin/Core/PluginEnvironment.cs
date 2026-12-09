@@ -80,6 +80,8 @@ namespace PlayitPlugin.Core
             return new Uri(WebBase, $"/claim/{Uri.EscapeDataString(code)}").ToString();
         }
 
+        public string UpgradeUrl => new Uri(WebBase, "/account/upgrade?src=playit-amp-plugin").ToString();
+
         public string TunnelUrl(Guid tunnelId)
         {
             return new Uri(WebBase, $"/account/tunnels/{tunnelId}").ToString();
@@ -121,6 +123,9 @@ namespace PlayitPlugin.Core
 
         public string LogFile => Path.Combine(DataDirectory, "logs", "playitd.log");
 
+        /// <summary>What the plugin did, for the tab's View log. See <see cref="FileLog"/>.</summary>
+        public string PluginLogFile => Path.Combine(DataDirectory, "logs", "plugin.log");
+
         public string PidFile => Path.Combine(DataDirectory, "playitd.pid");
 
         /// <summary>Present while the user has stopped the agent, so AMP restarts leave it stopped.</summary>
@@ -130,9 +135,6 @@ namespace PlayitPlugin.Core
 
         /// <summary>The agent variant playitd registers as. JSON, because playitd picks the format by extension.</summary>
         public string VersionOverridesFile => Path.Combine(DataDirectory, "playitd-version.json");
-
-        /// <summary>Present while the user has turned off moving tunnels to the ports AMP gives their games.</summary>
-        public string PortRemapOffFile => Path.Combine(DataDirectory, "port-remap-off");
 
         /// <summary>
         /// playitd's control socket. It must not collide with an installed playit service. On Linux it is relative

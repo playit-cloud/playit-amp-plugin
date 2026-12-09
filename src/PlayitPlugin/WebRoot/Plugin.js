@@ -51,6 +51,7 @@ function PlayitViewModel() {
     self.HasPremium = ko.observable(false);
     self.AccountStatus = ko.observable(null);
     self.AgentState = ko.observable("Stopped");
+    self.AgentDownloading = ko.observable(false);
     self.AgentLastExit = ko.observable(null);
     self.PluginVersion = ko.observable("");
     self.AgentVersion = ko.observable("");
@@ -68,10 +69,11 @@ function PlayitViewModel() {
     self.ShowTunnelColumn = ko.pureComputed(() => self.Rows().some(r => r.ShowsDetail));
     self.CanAddTunnels = ko.pureComputed(() => self.CanManage() && self.IsConnected() && self.TunnelsLoaded());
     self.AgentLabel = ko.pureComputed(function () {
+        const versions = `playitd v${self.AgentVersion()} (plugin v${self.PluginVersion()})`;
         switch (self.AgentState()) {
-            case "Running": return `playitd ${self.AgentVersion()} running`;
-            case "Restarting": return `playitd ${self.AgentVersion()} restarting`;
-            default: return `playitd ${self.AgentVersion()} stopped`;
+            case "Running": return `${versions} running`;
+            case "Restarting": return `${versions} restarting`;
+            default: return `${versions} stopped`;
         }
     });
     self.AccountLabel = ko.pureComputed(function () {
@@ -105,37 +107,31 @@ function PlayitViewModel() {
     self.createTunnel = (row) => run("CreateTunnel", row.Key);
 
     self.setUpBedrock = async function (row) {
-        const confirmed = await UI.ShowModalAsync("Set up Bedrock", "This will update Bedrock's configuration file to use the correct port then restart the Bedrock server.",
+        const confirmed = await UI.ShowModalAsync("Set up Bedrock", "This will update Bedrock's configuration file to use the correct port then restart the Bedrock instance.",
             UI.Icons.Question, [new UI.ModalAction("Set up", true, "bgGreen"), new UI.ModalAction("Cancel", false)]);
         if (!confirmed) { return; }
         await run("SetUpBedrock", row.Key);
     };
-    self.updateTunnelPort = (row) => run("UpdateTunnelPort", row.Key);
     self.matchProxyProtocol = (row) => run("MatchProxyProtocol", row.Key);
 
     /* navigator.clipboard exists only on HTTPS and localhost, and AMP is often opened over plain HTTP */
     self.Copied = ko.observable(null);
-    self.copyAddress = async function (row) {
+    async function copyText(text) {
         try {
-            await navigator.clipboard.writeText(row.Address);
+            await navigator.clipboard.writeText(text);
         } catch {
             const area = document.createElement("textarea");
-            area.value = row.Address;
+            area.value = text;
             document.body.appendChild(area);
             area.select();
             document.execCommand("copy");
             area.remove();
         }
-        self.Copied(row.Address);
-        setTimeout(() => self.Copied() === row.Address && self.Copied(null), 1500);
-    };
-
-    self.RemapPorts = ko.observable(true);
-    /* the box has its new state when the click arrives. Returning true keeps it, and the next refresh shows what the plugin saved. */
-    self.toggleRemapPorts = function (_, event) {
-        run("SetRemapPorts", event.target.checked);
-        return true;
-    };
+        self.Copied(text);
+        setTimeout(() => self.Copied() === text && self.Copied(null), 1500);
+    }
+    self.copyAddress = (row) => copyText(row.Address);
+    self.copyLog = () => copyText(self.LogText());
 
     self.GeyserSetup = ko.observable(null);
     self.GeyserJava = ko.observable(null);
@@ -211,14 +207,40 @@ function PlayitViewModel() {
 
     self.AgentStoppedByUser = ko.observable(false);
     self.AgentToggleLabel = ko.pureComputed(() => self.AgentStoppedByUser() ? "Start agent" : "Stop agent");
-    self.AgentToggleTitle = ko.pureComputed(() => self.AgentStoppedByUser() ? "Start playit agent" : "Stop playit agent");
+
+    self.MenuOpen = ko.observable(false);
+    self.toggleMenu = () => self.MenuOpen(!self.MenuOpen());
+    /* a click anywhere else closes the menu. The gear's own click doesn't bubble here. */
+    document.addEventListener("click", () => self.MenuOpen(false));
+
+    self.menuToggleAgent = function () {
+        self.MenuOpen(false);
+        self.toggleAgent();
+    };
+
+    self.LogText = ko.observable(null);
+    self.viewLog = async function () {
+        self.MenuOpen(false);
+        const log = await playit("GetLog");
+        if (log && log.Failed) {
+            if (!log.SessionEnded) { await UI.ShowModalAsync("playit.gg", log.Message, UI.Icons.Exclamation, UI.OKActionOnly); }
+            return;
+        }
+        self.LogText(log || "Nothing logged yet.");
+        /* the newest lines are at the end */
+        setTimeout(() => {
+            const box = document.getElementById("playitLogText");
+            if (box) { box.scrollTop = box.scrollHeight; }
+        }, 0);
+    };
+    self.closeLog = () => self.LogText(null);
 
     self.toggleAgent = async function () {
         if (self.AgentStoppedByUser()) {
             await run("StartAgent");
             return;
         }
-        const confirmed = await UI.ShowModalAsync("Stop playit agent", "Your tunnels stop working until you start the agent again.",
+        const confirmed = await UI.ShowModalAsync("Stop playit agent", "Your tunnels will stop working until the agent is started again.",
             UI.Icons.Question, [new UI.ModalAction("Stop agent", true, "bgRed"), new UI.ModalAction("Cancel", false)]);
         if (!confirmed) { return; }
         await run("StopAgent");
@@ -231,8 +253,8 @@ function PlayitViewModel() {
         self.HasPremium(state.HasPremium);
         self.AccountStatus(state.AccountStatus);
         self.AgentState(state.AgentState);
+        self.AgentDownloading(state.AgentDownloading);
         self.AgentStoppedByUser(state.AgentStoppedByUser);
-        self.RemapPorts(state.RemapPorts);
         self.AgentLastExit(state.AgentLastExit);
         self.PluginVersion(state.PluginVersion);
         self.AgentVersion(state.AgentVersion);

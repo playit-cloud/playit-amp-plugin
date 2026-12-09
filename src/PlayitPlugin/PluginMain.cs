@@ -48,7 +48,7 @@ namespace PlayitPlugin
             var endpoints = PlayitEndpoints.Load(dataDirectory);
             var paths = new PluginPaths(dataDirectory, _instance.InstanceId, endpoints);
 
-            var log = new AmpLog(_log);
+            var log = new FileLog(new AmpLog(_log), paths.PluginLogFile);
             if (!endpoints.IsProduction)
             {
                 log.Warning($"Using playit API {endpoints.ApiBase} and website {endpoints.WebBase} from {PlayitEndpoints.OverrideFile}.");

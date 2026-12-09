@@ -28,6 +28,9 @@ namespace PlayitPlugin.Core
         /// <summary>Why the tunnel isn't routing traffic, as reported by playit. Null when nothing is reported.</summary>
         public string? Problem { get; init; }
 
+        /// <summary>True when the account is free and Premium fixes <see cref="Problem"/>.</summary>
+        public bool PremiumFixesProblem { get; init; }
+
         /// <summary>
         /// For nethernet tunnels, the token Geyser signs in to playit's signaling server with. It identifies the
         /// tunnel, so it is written to Geyser's config and never sent to the panel.

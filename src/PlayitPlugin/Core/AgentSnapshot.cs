@@ -44,6 +44,7 @@ namespace PlayitPlugin.Core
             {
                 var run = allocated.GetValueOrDefault(listed.Id);
                 var config = listed.Origin.Details.ConfigData ?? new AgentConfig([]);
+                var problem = DescribeProblem(listed, run, pending.GetValueOrDefault(listed.Id));
                 return new PlayitTunnel
                 {
                     Id = listed.Id,
@@ -55,7 +56,8 @@ namespace PlayitPlugin.Core
                     AmpId = config.AmpId,
                     Config = config,
                     Address = run == null ? null : PublicAddress(listed.TunnelType, run.DisplayAddress, listed.PublicAllocations.FirstOrDefault(a => a.Type == "PortAllocation")?.Details.Port),
-                    Problem = DescribeProblem(listed, run, pending.GetValueOrDefault(listed.Id)),
+                    Problem = problem.Text,
+                    PremiumFixesProblem = problem.PremiumFixes && !runData.Permissions.HasPremium,
                     NetherNetToken = listed.NethernetToken,
                 };
             }).ToList();
@@ -131,43 +133,44 @@ namespace PlayitPlugin.Core
         /// Waiting for playit to allocate an address is the normal state of a new tunnel, so it isn't reported as a
         /// problem. playit's rundata says "pending" for it, and the tunnel list says PublicAllocationPending.
         /// </summary>
-        private static string? DescribeProblem(ListedTunnel listed, RunTunnel? run, string? pendingStatus)
+        private static (string? Text, bool PremiumFixes) DescribeProblem(ListedTunnel listed, RunTunnel? run, string? pendingStatus)
         {
             if (!listed.UserEnabled)
             {
-                return "Disabled on playit.gg";
+                return ("Disabled on playit.gg", false);
             }
 
             if (run?.DisabledReason is string disabled)
             {
-                return disabled;
+                return (disabled, false);
             }
 
             if (!string.IsNullOrEmpty(pendingStatus) && pendingStatus != "pending")
             {
-                return pendingStatus;
+                /* the allocation job's failed_reason, passed through by rundata */
+                return (pendingStatus, pendingStatus == "account over port limit");
             }
 
             var reason = listed.OfflineReasons?.FirstOrDefault(r => r != "PublicAllocationPending");
-            return reason == null ? null : DescribeOfflineReason(reason);
+            return reason == null ? (null, false) : DescribeOfflineReason(reason);
         }
 
-        private static string DescribeOfflineReason(string reason)
+        private static (string Text, bool PremiumFixes) DescribeOfflineReason(string reason)
         {
             return reason switch
             {
-                "OriginNotSet" => "No agent assigned",
-                "AgentDisabled" => "Agent disabled on playit.gg",
-                "AgentOverLimit" => "Agent is over the account's agent limit",
-                "RequiresTunnelDescription" => "Needs a description on playit.gg",
-                "TunnelDisabledByAdmin" => "Disabled by playit.gg",
-                "TunnelDisabledByUser" => "Disabled on playit.gg",
-                "PublicAllocationMissing" => "No public address",
-                "SubscriptionNotStarted" => "Premium subscription not started",
-                "SubscriptionEnded" => "Premium subscription ended",
-                "FirewallRequiresPremium" => "Firewall requires Premium",
-                "FirewallOverLimit" => "Firewall over the free limit",
-                _ => SplitWords(reason),
+                "OriginNotSet" => ("No agent assigned", false),
+                "AgentDisabled" => ("Agent disabled on playit.gg", false),
+                "AgentOverLimit" => ("Too many agents assigned to account", true),
+                "RequiresTunnelDescription" => ("Needs a description on playit.gg", false),
+                "TunnelDisabledByAdmin" => ("Disabled by playit.gg", false),
+                "TunnelDisabledByUser" => ("Disabled on playit.gg", false),
+                "PublicAllocationMissing" => ("No public address", false),
+                "SubscriptionNotStarted" => ("Premium subscription not started", false),
+                "SubscriptionEnded" => ("Premium subscription ended", true),
+                "FirewallRequiresPremium" => ("Firewall requires Premium", true),
+                "FirewallOverLimit" => ("Firewall over the free limit", true),
+                _ => (SplitWords(reason), false),
             };
         }
 
