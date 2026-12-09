@@ -33,7 +33,7 @@ if [ ! -f lib/ModuleShared.dll ] || [ ! -f lib/InstanceManagerPlugin.dll ]; then
   WORK="$(mktemp -d)"
   URL="${AMP_DOWNLOAD_URL:-https://cubecoders.com/Downloads/AMP_Latest.zip}"
   echo "Downloading $URL"
-  curl -fsSL "$URL" -o "$WORK/amp.zip"
+  curl -fsSL --connect-timeout 30 --max-time 600 --retry 3 "$URL" -o "$WORK/amp.zip"
   unzip -q -o "$WORK/amp.zip" AMPVersion AMP_Linux_x86_64 'Plugins/InstanceManagerPlugin/InstanceManagerPlugin.dll' -d "$WORK"
 
   # ModuleShared.dll lives inside AMP's single-file executable. sfextract targets .NET 8, and the SDK image only has

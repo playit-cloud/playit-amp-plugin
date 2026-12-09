@@ -71,10 +71,15 @@ namespace PlayitPlugin.Tests
         public async Task TheRowOffersToMatchTheServersProxyProtocol()
         {
             var playit = TunnelOnOldPort();
-            using var service = ConnectedService(playit, _game with { Port = 25565, ProxyProtocol = true });
+            var log = new RecordingLog();
+            using var service = ConnectedService(playit, _game with { Port = 25565, ProxyProtocol = true }, log);
 
             /* the server expects a PROXY protocol header and the tunnel sends none */
             Assert.Equal("ServerExpectsHeader", Assert.Single((await service.GetStateAsync(fresh: true)).Rows).ProxyProtocolMismatch);
+
+            /* the log gets the panel's warning once, however often the panel polls */
+            await service.GetStateAsync(fresh: true);
+            Assert.Single(log.Warnings, line => line.Contains("proxy-protocol is enabled on this server"));
 
             /* the user's click turns it on and keeps the other fields */
             Assert.True((await service.MatchProxyProtocolAsync(_game.Key)).Ok);
@@ -116,13 +121,13 @@ namespace PlayitPlugin.Tests
         }
 
         /// <summary>Connected to playit, with playitd left off.</summary>
-        private PlayitService ConnectedService(FakePlayit playit, GamePort? game = null)
+        private PlayitService ConnectedService(FakePlayit playit, GamePort? game = null, IPluginLog? log = null)
         {
             var paths = new PluginPaths(Path.Combine(_directory, Guid.NewGuid().ToString("N")), Guid.NewGuid());
             Directory.CreateDirectory(paths.DataDirectory);
             new SecretFile(paths.SecretFile).Write("0f0e0d0c0b0a09080706050403020100ffeeddccbbaa99887766554433221100");
             File.WriteAllText(paths.AgentStoppedFile, "");
-            var service = new PlayitService(paths, new PlayitEndpoints(new Uri("https://api.test"), new Uri("https://web.test")), playit.Api_Http(), new FixedPorts([game ?? _game]), new NoRestarts(), new SilentLog(), "test");
+            var service = new PlayitService(paths, new PlayitEndpoints(new Uri("https://api.test"), new Uri("https://web.test")), playit.Api_Http(), new FixedPorts([game ?? _game]), new NoRestarts(), log ?? new SilentLog(), "test");
             service.Start();
             return service;
         }
@@ -162,6 +167,17 @@ namespace PlayitPlugin.Tests
             public Task<string?> RestartAsync(Guid instanceId) => Task.FromResult<string?>("not in tests");
 
             public Task<string?> StartAsync(Guid instanceId) => Task.FromResult<string?>("not in tests");
+        }
+
+        private sealed class RecordingLog : IPluginLog
+        {
+            public System.Collections.Concurrent.ConcurrentQueue<string> Warnings { get; } = new();
+
+            public void Info(string message) { }
+
+            public void Warning(string message) => Warnings.Enqueue(message);
+
+            public void Error(string message) { }
         }
 
         private sealed class SilentLog : IPluginLog

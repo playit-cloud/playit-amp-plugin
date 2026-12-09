@@ -303,6 +303,13 @@ namespace PlayitPlugin.Core
                 message = claimProblem;
             }
 
+            var rows = RowsFor(plans, snapshot);
+            if (snapshot != null)
+            {
+                /* without tunnels, rows lose their tunnel's problems, which would log as cleared */
+                ReportRowProblems(rows);
+            }
+
             return new PluginStateView
             {
                 Phase = phase.ToString(),
@@ -318,7 +325,7 @@ namespace PlayitPlugin.Core
                 AgentVersion = AgentRelease.Version,
                 Notices = snapshot?.Notices ?? [],
                 TunnelsLoaded = snapshot != null,
-                Rows = RowsFor(plans, snapshot),
+                Rows = rows,
             };
         }
 
@@ -963,6 +970,62 @@ namespace PlayitPlugin.Core
                     }
                 }
             }
+        }
+
+        private void ReportRowProblems(IReadOnlyList<TunnelRowView> rows)
+        {
+            var problems = new Dictionary<string, string?>();
+            foreach (var row in rows)
+            {
+                problems[$"{row.ServerName} {row.Label} port {row.PortRange}"] = RowProblem(row);
+            }
+
+            _problems.Update("rows", problems);
+        }
+
+        /// <summary>The row's warnings as the panel words them. Tunnel problems from playit are logged with the tunnel.</summary>
+        private static string? RowProblem(TunnelRowView row)
+        {
+            var problems = new List<string>();
+            if (row.PortMismatch && row.PortUpdate == null)
+            {
+                problems.Add("Tunnel and game configured port do not match.");
+            }
+
+            switch (row.ProxyProtocolMismatch)
+            {
+                case nameof(ProxyProtocolMismatch.ServerExpectsHeader):
+                    problems.Add("proxy-protocol is enabled on this server. Players can not connect until this is enabled on this tunnel.");
+                    break;
+                case nameof(ProxyProtocolMismatch.TunnelSendsHeader):
+                    problems.Add("proxy-protocol is disabled on this server. Players can not connect until this is disabled on this tunnel.");
+                    break;
+            }
+
+            switch (row.GeyserState)
+            {
+                case nameof(GeyserState.NotSetUp):
+                    problems.Add("Geyser isn't set up for this tunnel.");
+                    break;
+                case nameof(GeyserState.NotStarted):
+                    problems.Add("Start Geyser once to create its config.");
+                    break;
+                case nameof(GeyserState.Unknown):
+                    problems.Add("Geyser's config couldn't be checked.");
+                    break;
+            }
+
+            switch (row.BedrockState)
+            {
+                case nameof(BedrockState.NotSetUp):
+                    problems.Add($"Instance must be configured to use port {row.PortRange} only.");
+                    break;
+                case nameof(BedrockState.NoUdpTransportPorts):
+                    problems.Add("This instance's AMP template has no NetherNet UDP Transport Ports.");
+                    break;
+            }
+
+            return problems.Count == 0 ? null : string.Join(" ", problems);
         }
 
         private void ReportLoadProblem(string? problem)
