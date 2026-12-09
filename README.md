@@ -55,7 +55,7 @@ On linux perform these commands as the amp user, `sudo -u amp -i`
 
    You should have `Plugins/PlayitPlugin/PlayitPlugin.dll` and `Plugins/PlayitPlugin/WebRoot/Plugin.js`.
 
-3. Add the plugin to `AMP.LoadPlugins` in the ADS instance's `AMPConfig.conf` (`~/.ampdata/instances/ADS01/AMPConfig.conf` or `%LOCALAPPDATA%\CubeCoders\AMP\Instances\ADS01\MPConfig.conf`), keeping any other plugins already listed:
+3. Add the plugin to `AMP.LoadPlugins` in the ADS instance's `AMPConfig.conf` (`~/.ampdata/instances/ADS01/AMPConfig.conf` or `%LOCALAPPDATA%\CubeCoders\AMP\Instances\ADS01\AMPConfig.conf`), keeping any other plugins already listed:
 
    ```
    AMP.LoadPlugins=["PlayitPlugin"]
