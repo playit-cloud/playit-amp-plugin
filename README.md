@@ -23,7 +23,8 @@ sudo -u amp ampinstmgr --StartInstance ADS01
 ```
 
 `ADS01` is AMP's main instance. `sudo -u amp ampinstmgr --ShowInstancesTable` lists yours. On Windows, run the same
-commands without `sudo -u amp`.
+commands without `sudo -u amp`, from a command prompt that isn't run as administrator. AMP doesn't start as an
+administrator, and `ampinstmgr` shows no error when it refuses.
 
 ## 2. Install
 
@@ -49,13 +50,14 @@ Management. Manage also lets them change Geyser's config, move a Bedrock server'
 On linux perform these commands as the amp user, `sudo -u amp -i`
 
 1. Stop ADS: `ampinstmgr --StopInstance ADS01`
-2. Unzip `PlayitPlugin-<version>.zip` into the ADS instance's `Plugins` folder:
-   - Linux: `~/.ampdata/instances/ADS01/Plugins/PlayitPlugin/`
-   - Windows: `%LOCALAPPDATA%\CubeCoders\AMP\Instances\ADS01\Plugins\PlayitPlugin\`
+2. Unzip `PlayitPlugin-<version>.zip` into the ADS instance's `Plugins` folder. The zip already contains the
+   `PlayitPlugin` folder.
+   - Linux: `~/.ampdata/instances/ADS01/Plugins/`
+   - Windows: `C:\AMPDatastore\Instances\ADS01\Plugins\`
 
    You should have `Plugins/PlayitPlugin/PlayitPlugin.dll` and `Plugins/PlayitPlugin/WebRoot/Plugin.js`.
 
-3. Add the plugin to `AMP.LoadPlugins` in the ADS instance's `AMPConfig.conf` (`~/.ampdata/instances/ADS01/AMPConfig.conf` or `%LOCALAPPDATA%\CubeCoders\AMP\Instances\ADS01\AMPConfig.conf`), keeping any other plugins already listed:
+3. Add the plugin to `AMP.LoadPlugins` in the ADS instance's `AMPConfig.conf` (`~/.ampdata/instances/ADS01/AMPConfig.conf` or `C:\AMPDatastore\Instances\ADS01\AMPConfig.conf`), keeping any other plugins already listed:
 
    ```
    AMP.LoadPlugins=["PlayitPlugin"]
