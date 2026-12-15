@@ -18,14 +18,14 @@ namespace PlayitPlugin
         [Description("See playit.gg status and tunnels")]
         View,
 
-        [Description("Connect to playit.gg, create tunnels, and set up and restart Geyser")]
+        [Description("Connect to playit.gg, change tunnels, and set up and restart Geyser")]
         Manage,
     }
 
     /// <summary>Each [JSONMethod] is callable from the panel as API.PlayitPlugin.&lt;Method&gt;Async.</summary>
     internal sealed class WebMethods : WebMethodsBase
     {
-        private static readonly TimeSpan CreateTimeout = TimeSpan.FromSeconds(30);
+        private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(30);
 
         private readonly PluginMain _plugin;
 
@@ -46,14 +46,15 @@ namespace PlayitPlugin
             return await _plugin.Service.GetStateAsync(Fresh).ConfigureAwait(false);
         }
 
-        [JSONMethod("Start connecting to playit.gg. GetState returns the link to approve.", "ActionView")]
+        [JSONMethod("Connect to playit.gg with a link code from playit.gg. GetState returns the link to approve. With a saved agent, retries that agent and ignores the code.", "ActionView")]
         [RequiresPermissions(TunnelPermissions.Manage)]
-        public object Connect()
+        public async Task<object> Connect(string Code)
         {
-            return Logged("Connect to playit.gg", _plugin.Service.Connect());
+            using var timeout = new CancellationTokenSource(ConnectTimeout);
+            return Logged("Connect to playit.gg", await _plugin.Service.ConnectAsync(Code ?? "", timeout.Token).ConfigureAwait(false));
         }
 
-        [JSONMethod("Stop waiting for approval on playit.gg.", "ActionView")]
+        [JSONMethod("Stop waiting for approval on playit.gg and discard the agent's key.", "ActionView")]
         [RequiresPermissions(TunnelPermissions.Manage)]
         public object CancelConnect()
         {
@@ -81,12 +82,11 @@ namespace PlayitPlugin
             return await _plugin.Service.GetGeyserSetupAsync(RowKey ?? "", string.IsNullOrEmpty(JavaKey) ? null : JavaKey).ConfigureAwait(false);
         }
 
-        [JSONMethod("Point a Geyser at playit, adding its tunnel when it has none. A standalone Geyser also forwards to the Java instance row JavaKey.", "ActionView")]
+        [JSONMethod("Point a Geyser at its playit tunnel. A standalone Geyser also forwards to the Java instance row JavaKey.", "ActionView")]
         [RequiresPermissions(TunnelPermissions.Manage)]
         public async Task<object> ConfigureGeyser(string RowKey, string JavaKey)
         {
-            using var timeout = new CancellationTokenSource(CreateTimeout);
-            return Logged("Set up Geyser", await _plugin.Service.ConfigureGeyserAsync(RowKey ?? "", string.IsNullOrEmpty(JavaKey) ? null : JavaKey, timeout.Token).ConfigureAwait(false));
+            return Logged("Set up Geyser", await _plugin.Service.ConfigureGeyserAsync(RowKey ?? "", string.IsNullOrEmpty(JavaKey) ? null : JavaKey).ConfigureAwait(false));
         }
 
         [JSONMethod("Restart, or start, the instance a Geyser row belongs to, so Geyser loads its new config. Identified by the Key from GetState.", "ActionView")]
@@ -115,14 +115,6 @@ namespace PlayitPlugin
         public async Task<object> SetUpBedrock(string RowKey)
         {
             return Logged("Set up Bedrock", await _plugin.Service.SetUpBedrockAsync(RowKey ?? "").ConfigureAwait(false));
-        }
-
-        [JSONMethod("Create a playit tunnel for a row, identified by the Key from GetState. Geyser rows also set up Geyser.", "ActionView")]
-        [RequiresPermissions(TunnelPermissions.Manage)]
-        public async Task<object> CreateTunnel(string RowKey)
-        {
-            using var timeout = new CancellationTokenSource(CreateTimeout);
-            return Logged("Add tunnel", await _plugin.Service.CreateTunnelAsync(RowKey ?? "", timeout.Token).ConfigureAwait(false));
         }
     }
 }

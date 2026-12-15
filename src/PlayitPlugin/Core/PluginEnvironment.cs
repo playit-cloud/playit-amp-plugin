@@ -45,16 +45,17 @@ namespace PlayitPlugin.Core
 
     /// <summary>
     /// playit's API and website. A development install points the plugin and its playitd at other servers with
-    /// endpoints.json in the plugin's folder:
-    /// <code>{ "api_base": "http://127.0.0.1:8080", "web_base": "http://localhost:3000" }</code>
+    /// endpoints.json in the plugin's folder, and can run its own playitd build instead of the pinned release:
+    /// <code>{ "api_base": "http://127.0.0.1:8080", "web_base": "http://localhost:3000", "playitd_path": "/path/to/playitd" }</code>
     /// </summary>
-    public sealed record PlayitEndpoints(Uri ApiBase, Uri WebBase)
+    /// <param name="PlayitdPath">Run without download or hash check. A relative path is relative to the plugin's folder.</param>
+    public sealed record PlayitEndpoints(Uri ApiBase, Uri WebBase, string? PlayitdPath = null)
     {
         public const string OverrideFile = "endpoints.json";
 
         public static readonly PlayitEndpoints Production = new(new Uri("https://api.playit.gg"), new Uri("https://playit.gg"));
 
-        public bool IsProduction => this == Production;
+        public bool IsProduction => ApiBase == Production.ApiBase && WebBase == Production.WebBase;
 
         /// <summary>The value playitd reads from API_BASE, which it joins to paths without a separator.</summary>
         public string ApiBaseForAgent => ApiBase.ToString().TrimEnd('/');
@@ -72,12 +73,16 @@ namespace PlayitPlugin.Core
             }
 
             var overrides = PlayitJson.Deserialize<EndpointsFile>(File.ReadAllText(file));
-            return new PlayitEndpoints(HttpUri(overrides.ApiBase, file), HttpUri(overrides.WebBase, file));
+            var playitd = overrides.PlayitdPath == null ? null : Path.GetFullPath(overrides.PlayitdPath, dataDirectory);
+            return new PlayitEndpoints(HttpUri(overrides.ApiBase, file), HttpUri(overrides.WebBase, file), playitd);
         }
 
-        public string ClaimUrl(string code)
+        /// <summary>The page that shows the user a link code to enter in the plugin.</summary>
+        public string LinkCodeUrl => new Uri(WebBase, "/account/agents/link").ToString();
+
+        public string ApproveTunnelUrl(Guid tunnelId)
         {
-            return new Uri(WebBase, $"/claim/{Uri.EscapeDataString(code)}").ToString();
+            return new Uri(WebBase, $"/account/tunnels/{tunnelId}/overview?modal=approve-tunnel").ToString();
         }
 
         public string UpgradeUrl => new Uri(WebBase, "/account/upgrade?src=playit-amp-plugin").ToString();
@@ -94,7 +99,7 @@ namespace PlayitPlugin.Core
                 : throw new InvalidDataException($"{file}: {uri} is not an http or https URL.");
         }
 
-        private sealed record EndpointsFile(Uri ApiBase, Uri WebBase);
+        private sealed record EndpointsFile(Uri ApiBase, Uri WebBase, string? PlayitdPath = null);
     }
 
     /// <summary>Files the plugin keeps in its folder inside the ADS instance.</summary>
@@ -102,16 +107,13 @@ namespace PlayitPlugin.Core
     {
         private readonly PlayitEndpoints _endpoints;
 
-        public PluginPaths(string dataDirectory, Guid instanceId, PlayitEndpoints? endpoints = null)
+        public PluginPaths(string dataDirectory, PlayitEndpoints? endpoints = null)
         {
             DataDirectory = dataDirectory;
-            InstanceId = instanceId;
             _endpoints = endpoints ?? PlayitEndpoints.Production;
         }
 
         public string DataDirectory { get; }
-
-        public Guid InstanceId { get; }
 
         /// <summary>
         /// playitd's own TOML format. playitd also keeps HTTPS certificates in certs/ beside it. Another API has its
@@ -121,12 +123,13 @@ namespace PlayitPlugin.Core
             DataDirectory,
             _endpoints.IsProduction ? "playit.toml" : $"playit.{_endpoints.ApiBase.Host}-{_endpoints.ApiBase.Port}.toml");
 
+        /// <summary>Present while the key in <see cref="SecretFile"/> waits for approval. See <see cref="PendingLink"/>.</summary>
+        public string PendingLinkFile => Path.ChangeExtension(SecretFile, ".link-pending.json");
+
         public string LogFile => Path.Combine(DataDirectory, "logs", "playitd.log");
 
         /// <summary>What the plugin did, for the tab's View log. See <see cref="FileLog"/>.</summary>
         public string PluginLogFile => Path.Combine(DataDirectory, "logs", "plugin.log");
-
-        public string PidFile => Path.Combine(DataDirectory, "playitd.pid");
 
         /// <summary>Present while the user has stopped the agent, so AMP restarts leave it stopped.</summary>
         public string AgentStoppedFile => Path.Combine(DataDirectory, "agent-stopped");
@@ -135,11 +138,5 @@ namespace PlayitPlugin.Core
 
         /// <summary>The agent variant playitd registers as. JSON, because playitd picks the format by extension.</summary>
         public string VersionOverridesFile => Path.Combine(DataDirectory, "playitd-version.json");
-
-        /// <summary>
-        /// playitd's control socket. It must not collide with an installed playit service. On Linux it is relative
-        /// to <see cref="DataDirectory"/>, which playitd runs in, because socket paths are limited to 108 bytes.
-        /// </summary>
-        public string SocketPath => OperatingSystem.IsWindows() ? $@"\\.\pipe\playitd-amp-{InstanceId:N}" : "playitd.sock";
     }
 }

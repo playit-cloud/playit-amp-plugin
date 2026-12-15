@@ -1,5 +1,4 @@
 using System;
-using System.Net;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
@@ -59,19 +58,32 @@ namespace PlayitPlugin.Tests
         }
 
         [Fact]
-        public async Task ClaimRequestsNeverCarryAKey()
+        public async Task LinkRequestsMatchApi2AndCarryNoKey()
         {
+            const string secret = "0f0e0d0c0b0a09080706050403020100ffeeddccbbaa99887766554433221100";
             var playit = new FakePlayit()
-                .Respond("/claim/setup", FakePlayit.Success("\"WaitingForUserVisit\""))
-                .RespondWithStatus("/claim/exchange", HttpStatusCode.BadRequest, FakePlayit.Fail("NotAccepted"));
+                .Respond("/v1/agents/link/submit", FakePlayit.LinkSubmitted(Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc"), secret))
+                .Respond("/v1/agents/link/status", FakePlayit.LinkStatus("pending"));
 
-            await playit.Api.ClaimSetupAsync("0123456789abcdef0123", "playit-amp 0.1.0", CancellationToken.None);
-            await Assert.ThrowsAsync<PlayitApiException>(() => playit.Api.ClaimExchangeAsync("0123456789abcdef0123", CancellationToken.None));
+            await playit.Api.SubmitLinkCodeAsync("abcd-efgh", "0.2.3", CancellationToken.None);
+            Assert.Equal(LinkStatus.Pending, await playit.Api.GetLinkStatusAsync(secret, CancellationToken.None));
 
+            /* api2's ReqAgentsLinkSubmitV1: the AMP variant at the plugin's version, and api2's Platform name */
+            var submit = JsonNode.Parse("""
+                {
+                  "code": "abcd-efgh",
+                  "agent_details": { "variant_id": "d8f40b17-effd-4b24-9074-138666a8cc3d", "version_major": 0, "version_minor": 2, "version_patch": 3 },
+                  "platform": "linux"
+                }
+                """);
+            Assert.True(JsonNode.DeepEquals(submit, JsonNode.Parse(playit.Requests[0].Body)), playit.Requests[0].Body);
+
+            /* api2's ReqAgentsLinkStatusV1 */
+            var status = JsonNode.Parse($$"""{ "agent_secret_key": "{{secret}}" }""");
+            Assert.True(JsonNode.DeepEquals(status, JsonNode.Parse(playit.Requests[1].Body)), playit.Requests[1].Body);
+
+            /* both routes are unauthenticated, and a pending key authenticates nothing anyway */
             Assert.All(playit.Requests, r => Assert.Null(r.Authorization));
-            var setup = JsonNode.Parse(playit.Requests[0].Body)!;
-            Assert.Equal("self-managed", setup["agent_type"]!.GetValue<string>());
-            Assert.Equal("d8f40b17-effd-4b24-9074-138666a8cc3d", setup["variant_id"]!.GetValue<string>());
         }
     }
 }

@@ -13,6 +13,9 @@ this.plugin = {
     PostInit: function () {
         const tab = document.getElementById(TabId);
         if (tab == null) { return; }
+        /* AMP makes the tab's URL from its name, playit.gg. Its web server answers 404 to a path with a dot, which is what a page refresh requests. */
+        const menuItem = UI.GetSideMenuItem(TabId);
+        if (menuItem != null) { menuItem.shortName = "playit"; }
         viewModel.CanManage(userHasPermission("Playit.Tunnel.Manage"));
         ko.applyBindings(viewModel, tab);
         refreshTimer = setInterval(function () {
@@ -47,7 +50,9 @@ function PlayitViewModel() {
     self.Loaded = ko.observable(false);
     self.Phase = ko.observable("NotConnected");
     self.Message = ko.observable(null);
-    self.ClaimUrl = ko.observable(null);
+    self.LinkCodeUrl = ko.observable(null);
+    self.ApprovalUrl = ko.observable(null);
+    self.LinkCode = ko.observable("");
     self.HasPremium = ko.observable(false);
     self.AccountStatus = ko.observable(null);
     self.AgentState = ko.observable("Stopped");
@@ -65,9 +70,18 @@ function PlayitViewModel() {
     self.IsWaiting = ko.pureComputed(() => self.Phase() === "WaitingForApproval");
     self.IsStarting = ko.pureComputed(() => self.Phase() === "StartingAgent");
     self.CanConnect = ko.pureComputed(() => self.CanManage() && ["NotConnected", "Failed", "AgentRemoved"].includes(self.Phase()));
-    self.ConnectLabel = ko.pureComputed(() => self.Phase() === "Failed" ? "Try again" : "Connect to playit.gg");
+    /* Failed retries the saved agent, which needs no code */
+    self.NeedsLinkCode = ko.pureComputed(() => self.Phase() !== "Failed");
     self.ShowTunnelColumn = ko.pureComputed(() => self.Rows().some(r => r.ShowsDetail));
-    self.CanAddTunnels = ko.pureComputed(() => self.CanManage() && self.IsConnected() && self.TunnelsLoaded());
+    self.Filter = ko.observable("");
+    self.clearFilter = () => self.Filter("");
+    self.VisibleRows = ko.pureComputed(() => {
+        const text = self.Filter().trim().toLowerCase();
+        if (!text) { return self.Rows(); }
+        return self.Rows().filter(r => [r.ServerName, r.AppName, r.Label, r.TunnelName, r.Address, r.PortRange, r.Protocol]
+            .some(value => value != null && String(value).toLowerCase().includes(text)));
+    });
+    self.CanChangeTunnels = ko.pureComputed(() => self.CanManage() && self.IsConnected() && self.TunnelsLoaded());
     self.AgentLabel = ko.pureComputed(function () {
         const versions = `playitd v${self.AgentVersion()} (plugin v${self.PluginVersion()})`;
         switch (self.AgentState()) {
@@ -102,9 +116,11 @@ function PlayitViewModel() {
         }
     };
 
-    self.connect = () => run("Connect");
+    self.connect = async function () {
+        const result = await run("Connect", self.NeedsLinkCode() ? self.LinkCode() : "");
+        if (result.Ok) { self.LinkCode(""); }
+    };
     self.cancelConnect = () => run("CancelConnect");
-    self.createTunnel = (row) => run("CreateTunnel", row.Key);
 
     self.setUpBedrock = async function (row) {
         const confirmed = await UI.ShowModalAsync("Set up Bedrock", "This will update Bedrock's configuration file to use the correct port then restart the Bedrock instance.",
@@ -202,8 +218,9 @@ function PlayitViewModel() {
         self.Restarted(false);
         self.RestartPrompt(prompt);
     }
-    self.openClaim = () => openExternal(self.ClaimUrl());
+    self.openApproval = () => openExternal(self.ApprovalUrl());
     self.configure = (row) => openExternal(row.ConfigureUrl);
+    self.approveTunnel = (row) => openExternal(row.ApproveUrl);
 
     self.AgentStoppedByUser = ko.observable(false);
     self.AgentToggleLabel = ko.pureComputed(() => self.AgentStoppedByUser() ? "Start agent" : "Stop agent");
@@ -249,7 +266,8 @@ function PlayitViewModel() {
     function apply(state) {
         self.Phase(state.Phase);
         self.Message(state.Message);
-        self.ClaimUrl(state.ClaimUrl);
+        self.LinkCodeUrl(state.LinkCodeUrl);
+        self.ApprovalUrl(state.ApprovalUrl);
         self.HasPremium(state.HasPremium);
         self.AccountStatus(state.AccountStatus);
         self.AgentState(state.AgentState);
@@ -269,7 +287,7 @@ function PlayitViewModel() {
         try {
             const result = await playit(method, ...args);
             if (result.SessionEnded) {
-                return;
+                return result;
             }
             else if (result.Restart) {
                 openRestart(result.Restart);
@@ -280,6 +298,7 @@ function PlayitViewModel() {
             else if (result.Message) {
                 await UI.ShowModalAsync("playit.gg", result.Message, UI.Icons.Info, UI.OKActionOnly);
             }
+            return result;
         }
         finally {
             self.Busy(false);

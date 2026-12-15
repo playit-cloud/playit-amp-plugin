@@ -18,15 +18,27 @@
     <div class="playitMessage" data-bind="visible: Message, text: Message"></div>
 
     <div class="playitPanel" data-bind="visible: Loaded() && CanConnect()">
-        <p>Connect this AMP install to your playit.gg account. playit.gg opens in a new tab so you can approve it.</p>
-        <button class="bgGreen" data-bind="click: connect, enable: !Busy(), text: ConnectLabel"></button>
+        <p>Connect to your playit.gg account.</p>
+        <!-- ko if: NeedsLinkCode -->
+        <ol class="playitSteps">
+            <li><a data-bind="attr: { href: LinkCodeUrl }" target="_blank" rel="noopener">Get link code from playit.gg</a></li>
+            <li>
+                <div class="playitInline">
+                    <input type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX" aria-label="Link code" data-bind="textInput: LinkCode, enable: !Busy()">
+                    <button class="bgGreen" data-bind="click: connect, enable: !Busy()">Connect</button>
+                </div>
+            </li>
+        </ol>
+        <!-- /ko -->
+        <!-- ko ifnot: NeedsLinkCode -->
+        <button class="bgGreen" data-bind="click: connect, enable: !Busy()">Try again</button>
+        <!-- /ko -->
     </div>
 
     <div class="playitPanel" data-bind="visible: IsWaiting">
-        <p>Approve this AMP install on playit.gg. This page updates once it is approved.</p>
-        <code class="playitLink" data-bind="text: ClaimUrl"></code>
+        <p>Waiting for approval on playit.gg. This page updates once it is approved.</p>
         <div class="playitButtons">
-            <button class="bgGreen" data-bind="click: openClaim">Open playit.gg</button>
+            <button class="bgGreen" data-bind="click: openApproval">Open playit.gg</button>
             <button data-bind="click: cancelConnect, enable: !Busy()">Cancel</button>
         </div>
     </div>
@@ -37,6 +49,13 @@
 
     <div class="playitNotices" data-bind="foreach: Notices">
         <div class="playitNotice" data-bind="text: Message"></div>
+    </div>
+
+    <div class="playitFilter" data-bind="visible: Rows().length > 0">
+        <input type="text" placeholder="Filter" aria-label="Filter" autocomplete="off" spellcheck="false" data-bind="textInput: Filter">
+        <button class="playitIconButton" title="Clear" data-bind="visible: Filter, click: clearFilter">
+            <span class="mat-icon">close</span>
+        </button>
     </div>
 
     <table class="playitPorts" data-bind="visible: Rows().length > 0">
@@ -54,7 +73,7 @@
                 </th>
             </tr>
         </thead>
-        <tbody data-bind="foreach: Rows">
+        <tbody data-bind="foreach: VisibleRows">
             <tr>
                 <td>
                     <div data-bind="text: ServerName"></div>
@@ -74,7 +93,8 @@
                             <span class="mat-icon" data-bind="text: $root.Copied() === Address ? 'check' : 'content_copy'"></span>
                         </button>
                     </div>
-                    <div class="playitDim" data-bind="visible: TunnelId && !Address && !TunnelProblem">Waiting for an address</div>
+                    <div class="playitDim" data-bind="visible: TunnelId && !Address && !TunnelProblem && !ApproveUrl">Waiting for an address</div>
+                    <div class="playitDim" data-bind="visible: ApproveUrl">Waiting for approval on playit.gg</div>
                     <div class="playitProblem" data-bind="visible: TunnelProblem">
                         <span data-bind="text: TunnelProblem"></span>
                         <a data-bind="visible: UpgradeUrl, attr: { href: UpgradeUrl }" target="_blank" rel="noopener">Upgrade to Premium</a>
@@ -84,7 +104,7 @@
                     <!-- ko if: ProxyProtocolMismatch -->
                     <div class="playitProblem" data-bind="visible: ProxyProtocolMismatch === 'ServerExpectsHeader'"><code>proxy-protocol</code> is enabled on this server. Players can not connect until this is enabled on this tunnel.</div>
                     <div class="playitProblem" data-bind="visible: ProxyProtocolMismatch === 'TunnelSendsHeader'"><code>proxy-protocol</code> is disabled on this server. Players can not connect until this is disabled on this tunnel.</div>
-                    <button class="bgGreen playitSmallButton playitNoWrap" data-bind="visible: $root.CanAddTunnels(), enable: !$root.Busy(), click: $root.matchProxyProtocol, text: ProxyProtocolMismatch === 'ServerExpectsHeader' ? 'Enable proxy-protocol' : 'Disable proxy-protocol'"></button>
+                    <button class="bgGreen playitSmallButton playitNoWrap" data-bind="visible: $root.CanChangeTunnels(), enable: !$root.Busy(), click: $root.matchProxyProtocol, text: ProxyProtocolMismatch === 'ServerExpectsHeader' ? 'Enable proxy-protocol' : 'Disable proxy-protocol'"></button>
                     <!-- /ko -->
                     <div class="playitDim" data-bind="visible: !TunnelId">No tunnel</div>
                     <div class="playitDim" data-bind="visible: GeyserState === 'SetUp'">Geyser is configured correctly</div>
@@ -100,15 +120,17 @@
                 </td>
                 <td class="playitActions">
                     <div>
-                        <button data-bind="visible: IsGeyser && $root.CanAddTunnels(), enable: !$root.Busy(), click: $root.openGeyserSetup" title="Configure Geyser for a Minecraft Java instance">Set up Geyser</button>
-                        <button class="bgGreen" title="Create a public address for this instance." data-bind="visible: !TunnelId && $root.CanAddTunnels(), enable: !$root.Busy(), click: $root.createTunnel">Add tunnel</button>
-                        <button data-bind="visible: ConfigureUrl, click: $root.configure">Configure</button>
+                        <button data-bind="visible: IsGeyser && TunnelId && $root.CanChangeTunnels(), enable: !$root.Busy(), click: $root.openGeyserSetup" title="Configure Geyser for a Minecraft Java instance">Set up Geyser</button>
+                        <span class="playitDim" data-bind="visible: !TunnelId && !TunnelProblem && $root.TunnelsLoaded()">Creating…</span>
+                        <button class="bgGreen" title="Approve this tunnel on playit.gg" data-bind="visible: ApproveUrl, click: $root.approveTunnel">Add Tunnel</button>
+                        <button data-bind="visible: ConfigureUrl && !ApproveUrl, click: $root.configure">Configure</button>
                     </div>
                 </td>
             </tr>
         </tbody>
     </table>
 
+    <p class="playitDim" data-bind="visible: Rows().length > 0 && VisibleRows().length === 0">No rows match the filter.</p>
     <p class="playitDim" data-bind="visible: Loaded() && Rows().length === 0 && Phase() !== 'NotOnAds'">No instances found. Create one in AMP and it appears here.</p>
 
     <div class="playitOverlay" data-bind="visible: GeyserSetup, click: closeGeyserSetup">
@@ -140,7 +162,6 @@
             </div>
             <!-- /ko -->
 
-            <p class="playitDim" data-bind="visible: !HasTunnel">This also creates a playit tunnel.</p>
             <p data-bind="visible: $root.GeyserSetupMessage, text: $root.GeyserSetupMessage"></p>
             <div class="playitButtons">
                 <button class="bgGreen" data-bind="visible: !Problem && (!JavaInstances || JavaInstances.length > 0), enable: !$root.Busy() && (!JavaInstances || $root.GeyserJava()), click: $root.applyGeyserSetup">Update Geyser config</button>

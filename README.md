@@ -39,7 +39,15 @@ On Windows, follow the "Manual install" instructions.
 
 ## 3. Use
 
-In AMP, choose **playit.gg** in the left menu, then **Connect to playit.gg**.
+1. On playit.gg, open [Link Application](https://playit.gg/account/agents/link) to get a link code. A code works
+   once and expires after 30 minutes.
+2. In AMP, choose **playit.gg** in the left menu, enter the code, and choose **Connect**.
+3. Approve the agent on playit.gg within 24 hours. The plugin's page links to the approval.
+
+The plugin creates a tunnel for each game port of each instance. A tunnel gets a public address after you approve it on
+playit.gg: choose **Add Tunnel** on its row.
+
+An install connected with an earlier version of the plugin stays connected. It needs no code.
 
 Super admins can use it right away. Give other roles `Playit.Tunnel.View` or `Playit.Tunnel.Manage` under Role
 Management. Manage also lets them change Geyser's config, move a Bedrock server's UDP ports, and restart those servers.

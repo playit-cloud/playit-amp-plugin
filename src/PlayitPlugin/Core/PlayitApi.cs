@@ -9,13 +9,21 @@ using System.Threading.Tasks;
 
 namespace PlayitPlugin.Core
 {
-    [JsonConverter(typeof(JsonStringEnumConverter<ClaimSetupState>))]
-    public enum ClaimSetupState
+    /// <summary>api2's AgentLinkStatus. Expired means the user did not approve within 24 hours of the submit.</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter<LinkStatus>))]
+    public enum LinkStatus
     {
-        WaitingForUserVisit,
-        WaitingForUser,
-        UserAccepted,
-        UserRejected,
+        [JsonStringEnumMemberName("pending")]
+        Pending,
+
+        [JsonStringEnumMemberName("approved")]
+        Approved,
+
+        [JsonStringEnumMemberName("rejected")]
+        Rejected,
+
+        [JsonStringEnumMemberName("expired")]
+        Expired,
     }
 
     public enum PlayitApiErrorKind
@@ -53,6 +61,18 @@ namespace PlayitPlugin.Core
 
         /// <summary>The agent's key no longer works, which happens when the agent is deleted on playit.gg.</summary>
         public bool IsAgentKeyRejected => Kind == PlayitApiErrorKind.Error && ErrorType == "auth" && Code is "InvalidAgentKey" or "NoLongerValid";
+
+        /// <summary>The panel's text for the error. Callers word fail codes themselves, since their meaning depends on the endpoint.</summary>
+        public string Describe()
+        {
+            return Kind switch
+            {
+                PlayitApiErrorKind.Transport => $"Could not reach playit.gg: {Code}",
+                PlayitApiErrorKind.UnexpectedResponse => $"playit.gg sent a response this plugin doesn't understand: {Code}",
+                PlayitApiErrorKind.Error => $"playit.gg returned an error ({ErrorType}): {Code}",
+                _ => $"playit.gg refused the request: {Code}",
+            };
+        }
     }
 
     /// <summary>
@@ -84,16 +104,28 @@ namespace PlayitPlugin.Core
             return http;
         }
 
-        public async Task<ClaimSetupState> ClaimSetupAsync(string code, string version, CancellationToken cancel)
+        /// <summary>Creates a pending agent on the account that made <paramref name="code"/>. Its key works once the user approves it.</summary>
+        public async Task<LinkedAgent> SubmitLinkCodeAsync(string code, string pluginVersion, CancellationToken cancel)
         {
-            var data = await CallAsync("/claim/setup", new ClaimSetupRequest(code, "self-managed", version, AmpAgentVariant.Released.AgentVariantId), null, cancel).ConfigureAwait(false);
-            return PlayitJson.Read<ClaimSetupState>(data);
+            var version = Version.Parse(pluginVersion);
+            var details = new AgentVariantDetails(AmpAgentVariant.Released.AgentVariantId, version.Major, version.Minor, version.Build);
+            var platform = OperatingSystem.IsWindows() ? "windows" : "linux";
+            var data = await CallAsync("/v1/agents/link/submit", new LinkSubmitRequest(code, details, platform), null, cancel).ConfigureAwait(false);
+            var linked = PlayitJson.Read<LinkedAgent>(data);
+
+            /* the panel opens approval_url, so only a web link is accepted */
+            if (!SecretFile.IsValidSecret(linked.AgentSecretKey) || !Uri.TryCreate(linked.ApprovalUrl, UriKind.Absolute, out var approval) || approval.Scheme is not ("https" or "http"))
+            {
+                throw new PlayitApiException(PlayitApiErrorKind.UnexpectedResponse, "agent_secret_key or approval_url is not in the expected format");
+            }
+
+            return linked;
         }
 
-        public async Task<string> ClaimExchangeAsync(string code, CancellationToken cancel)
+        public async Task<LinkStatus> GetLinkStatusAsync(string secret, CancellationToken cancel)
         {
-            var data = await CallAsync("/claim/exchange", new ClaimExchangeRequest(code), null, cancel).ConfigureAwait(false);
-            return PlayitJson.Read<ClaimedSecret>(data).SecretKey;
+            var data = await CallAsync("/v1/agents/link/status", new LinkStatusRequest(secret), null, cancel).ConfigureAwait(false);
+            return PlayitJson.Read<LinkStatusResponse>(data).Status;
         }
 
         public async Task<AgentSnapshot> GetAgentSnapshotAsync(string secret, CancellationToken cancel)

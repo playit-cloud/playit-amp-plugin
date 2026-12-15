@@ -28,6 +28,12 @@ namespace PlayitPlugin.Core
         /// <summary>Why the tunnel isn't routing traffic, as reported by playit. Null when nothing is reported.</summary>
         public string? Problem { get; init; }
 
+        /// <summary>
+        /// True when playit gives the tunnel a public address only after the account owner approves it on
+        /// playit.gg. playit does this for tunnels of an agent linked with a code.
+        /// </summary>
+        public bool WaitsForApproval { get; init; }
+
         /// <summary>True when the account is free and Premium fixes <see cref="Problem"/>.</summary>
         public bool PremiumFixesProblem { get; init; }
 
