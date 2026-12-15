@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -16,7 +15,7 @@ namespace PlayitPlugin.Core
         /// <summary>No agent secret. The user can connect.</summary>
         NotConnected,
 
-        /// <summary>A claim link is open and waiting for the user to approve it on playit.gg.</summary>
+        /// <summary>An agent submitted with a link code is waiting for the user to approve it on playit.gg.</summary>
         WaitingForApproval,
 
         /// <summary>Downloading or starting playitd.</summary>
@@ -24,7 +23,7 @@ namespace PlayitPlugin.Core
 
         Connected,
 
-        /// <summary>The claim or the agent download failed. The message says how.</summary>
+        /// <summary>Reading the saved agent, waiting for approval, or the agent download failed. The message says how.</summary>
         Failed,
 
         /// <summary>playit rejected the agent's secret, which happens when the agent is deleted on playit.gg.</summary>
@@ -40,13 +39,27 @@ namespace PlayitPlugin.Core
     /// </summary>
     public sealed class PlayitService : IDisposable
     {
-        /// <summary>Several open tabs share one fetch of the agent's tunnels per this period.</summary>
+        /// <summary>Several open tabs share one fetch of the agent's tunnels per this period, while playitd isn't pushing its state.</summary>
         private static readonly TimeSpan SnapshotMaxAge = TimeSpan.FromSeconds(5);
+
+        /// <summary>
+        /// While playitd pushes its state, a fetch stays current until playitd reports a change, or this long in case
+        /// a push was missed.
+        /// </summary>
+        private static readonly TimeSpan PushedSnapshotMaxAge = TimeSpan.FromMinutes(10);
+
+        /// <summary>A burst of changes pushed by playitd within this time makes one tunnel check.</summary>
+        private static readonly TimeSpan PushedChangeDelay = TimeSpan.FromSeconds(2);
 
         private static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(5);
 
-        /// <summary>How often tunnels are compared with AMP's ports while no tab is open.</summary>
-        private static readonly TimeSpan PortCheckInterval = TimeSpan.FromMinutes(1);
+        /// <summary>How often missing tunnels are created, and tunnels compared with AMP's ports while no tab is open.</summary>
+        private static readonly TimeSpan TunnelCheckInterval = TimeSpan.FromMinutes(1);
+
+        /// <summary>A row whose create failed waits this long before the next try, unless the plugin reconnects first.</summary>
+        internal static readonly TimeSpan CreateRetryDelay = TimeSpan.FromMinutes(5);
+
+        private static readonly TimeSpan CreateTimeout = TimeSpan.FromSeconds(30);
 
         private static readonly TimeSpan PortUpdateTimeout = TimeSpan.FromSeconds(30);
 
@@ -61,21 +74,25 @@ namespace PlayitPlugin.Core
         private readonly IInstanceRestarter _restarter;
         private readonly IPluginLog _log;
         private readonly string _pluginVersion;
-        private readonly ClaimTiming _claimTiming;
+        private readonly TimeSpan _linkPollInterval;
+        private readonly TimeProvider _time;
         private readonly SecretFile _secretFile;
         private readonly AgentRelease? _release;
         private readonly AgentProcess _agent;
-        private readonly ConcurrentDictionary<string, byte> _creating = new();
         private readonly PortRemapper _remapper = new();
-        private Timer? _portCheck;
-        private int _checkingPorts;
+        private Timer? _tunnelCheckTimer;
+        private readonly SemaphoreSlim _tunnelCheck = new(1, 1);
+        private int _pushedCheckScheduled;
 
         private readonly object _sync = new();
         private Work _work = new();
         private ConnectionPhase _phase = ConnectionPhase.NotConnected;
         private string? _message;
-        private ClaimFlow? _claim;
+        private PendingLink? _link;
         private string? _secret;
+
+        /// <summary>The last failed create of each row without a tunnel, by plan key.</summary>
+        private readonly Dictionary<string, CreateFailure> _createFailures = new();
         private AgentSnapshot? _snapshot;
         private DateTime _snapshotAt;
         private int _snapshotVersion;
@@ -86,7 +103,7 @@ namespace PlayitPlugin.Core
         private string? _lastLogged;
         private readonly ProblemLog _problems;
 
-        public PlayitService(PluginPaths paths, PlayitEndpoints endpoints, HttpClient http, IGamePortSource ports, IInstanceRestarter restarter, IPluginLog log, string pluginVersion, ClaimTiming? claimTiming = null)
+        public PlayitService(PluginPaths paths, PlayitEndpoints endpoints, HttpClient http, IGamePortSource ports, IInstanceRestarter restarter, IPluginLog log, string pluginVersion, TimeSpan? linkPollInterval = null, Func<string, AgentChild>? launchAgent = null, TimeProvider? time = null)
         {
             _paths = paths;
             _endpoints = endpoints;
@@ -97,13 +114,14 @@ namespace PlayitPlugin.Core
             _log = log;
             _problems = new ProblemLog(log);
             _pluginVersion = pluginVersion;
-            _claimTiming = claimTiming ?? ClaimTiming.Default;
+            _linkPollInterval = linkPollInterval ?? PendingLink.DefaultPollInterval;
+            _time = time ?? TimeProvider.System;
             _secretFile = new SecretFile(paths.SecretFile);
             _release = AgentRelease.ForCurrentPlatform();
-            _agent = new AgentProcess(paths, endpoints, log, pluginVersion);
+            _agent = new AgentProcess(paths, endpoints, log, pluginVersion, OnAgentStateChanged, launchAgent);
         }
 
-        /// <summary>Starts the agent when this install was connected before.</summary>
+        /// <summary>Starts the agent when this install was connected before, or resumes waiting for its approval.</summary>
         public void Start()
         {
             if (!_ports.IsAvailable)
@@ -119,10 +137,23 @@ namespace PlayitPlugin.Core
                 return;
             }
 
-            _portCheck = new Timer(_ => _ = CheckPortsAsync(), null, PortCheckInterval, PortCheckInterval);
-
-            if (!TryReadSecret(out var secret))
+            _tunnelCheckTimer = new Timer(_ =>
             {
+                /* a check that outlasts the interval must not queue more behind it */
+                if (_tunnelCheck.CurrentCount > 0)
+                {
+                    _ = CheckTunnelsAsync(DateTime.UtcNow);
+                }
+            }, null, TunnelCheckInterval, TunnelCheckInterval);
+
+            if (ReadAgent(out var secret, out var link) != null)
+            {
+                return;
+            }
+
+            if (link != null)
+            {
+                WaitForApproval(link);
                 return;
             }
 
@@ -135,6 +166,7 @@ namespace PlayitPlugin.Core
             if (File.Exists(_paths.AgentStoppedFile))
             {
                 BeginWork(ConnectionPhase.Connected, secret);
+                _ = CheckTunnelsAsync(DateTime.UtcNow);
                 return;
             }
 
@@ -142,8 +174,11 @@ namespace PlayitPlugin.Core
             _ = Task.Run(() => StartAgentAsync(secret, work));
         }
 
-        /// <summary>Starts a claim, or retries starting the agent when this install already has a secret.</summary>
-        public ActionView Connect()
+        /// <summary>
+        /// Submits a link code from playit.gg and waits for the user to approve the new agent. When this install
+        /// already has an agent, retries waiting for its approval or starting it instead, and the code is ignored.
+        /// </summary>
+        public async Task<ActionView> ConnectAsync(string code, CancellationToken cancel)
         {
             ConnectionPhase phase;
             lock (_sync)
@@ -164,11 +199,18 @@ namespace PlayitPlugin.Core
                 return ActionView.Failure("playit has no agent build for this platform.");
             }
 
-            /* a rejected secret is replaced by a new claim */
+            /* a rejected secret is replaced by a new link */
             string? secret = null;
-            if (phase != ConnectionPhase.AgentRemoved && !TryReadSecret(out secret))
+            PendingLink? link = null;
+            if (phase != ConnectionPhase.AgentRemoved && ReadAgent(out secret, out link) is string problem)
             {
-                return ActionView.Failure($"Could not read {_paths.SecretFile}.");
+                return ActionView.Failure(problem);
+            }
+
+            if (link != null)
+            {
+                WaitForApproval(link);
+                return ActionView.Success();
             }
 
             if (secret != null)
@@ -178,12 +220,50 @@ namespace PlayitPlugin.Core
                 return ActionView.Success();
             }
 
-            var claim = new ClaimFlow(_api, ClaimFlow.NewCode(), $"playit-amp {_pluginVersion}", _claimTiming);
-            var claimWork = BeginWork(ConnectionPhase.WaitingForApproval, null, claim);
-            _ = Task.Run(() => RunClaimAsync(claim, claimWork));
+            code = code.Trim();
+            if (code.Length == 0)
+            {
+                /* Try again after a failed read of an agent that is gone now: the panel then asks for a code */
+                if (phase == ConnectionPhase.Failed)
+                {
+                    BeginWork(ConnectionPhase.NotConnected, null);
+                    return ActionView.Success();
+                }
+
+                return ActionView.Failure("Enter the link code from playit.gg.");
+            }
+
+            LinkedAgent linked;
+            try
+            {
+                linked = await _api.SubmitLinkCodeAsync(code, _pluginVersion, cancel).ConfigureAwait(false);
+            }
+            catch (PlayitApiException error)
+            {
+                return ActionView.Failure(DescribeSubmitError(error));
+            }
+            catch (OperationCanceledException)
+            {
+                return ActionView.Failure("playit.gg didn't answer in time.");
+            }
+
+            link = new PendingLink(linked.AgentId, linked.ApprovalUrl, linked.AgentSecretKey);
+            try
+            {
+                link.Write(_paths.PendingLinkFile);
+                _secretFile.Write(link.Secret);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                return ActionView.Failure($"Could not save the agent secret to {_paths.SecretFile}: {error.Message}");
+            }
+
+            _log.Info($"playit agent {link.AgentId} is waiting for approval on playit.gg.");
+            WaitForApproval(link);
             return ActionView.Success();
         }
 
+        /// <summary>Stops waiting for approval and discards the agent's key, so a new link code can be entered.</summary>
         public ActionView CancelConnect()
         {
             lock (_sync)
@@ -195,12 +275,26 @@ namespace PlayitPlugin.Core
             }
 
             BeginWork(ConnectionPhase.NotConnected, null);
-            return ActionView.Success();
+            return DiscardLink() is string problem ? ActionView.Failure(problem) : ActionView.Success();
+        }
+
+        private static string DescribeSubmitError(PlayitApiException error)
+        {
+            return error.Kind != PlayitApiErrorKind.Fail
+                ? error.Describe()
+                : error.Code switch
+                {
+                    "CodeNotFound" => "That code was not found. Check the code and try again.",
+                    "CodeExpired" => "That code has expired. Get a new code on playit.gg.",
+                    "CodeAlreadyUsed" => "That code was already used. Get a new code on playit.gg.",
+                    "AgentVersionNotFound" => "This plugin version is not registered with playit.gg. Update the plugin, then try again.",
+                    _ => $"playit.gg refused the code: {error.Code}",
+                };
         }
 
         /// <summary>
         /// Stops playitd and keeps it stopped across AMP restarts. The secret stays, so starting it again resumes
-        /// the same agent and its tunnels instead of claiming a new one.
+        /// the same agent and its tunnels instead of linking a new one.
         /// </summary>
         public ActionView StopAgent()
         {
@@ -242,13 +336,13 @@ namespace PlayitPlugin.Core
         {
             ConnectionPhase phase;
             string? message;
-            ClaimFlow? claim;
+            PendingLink? link;
             string? secret;
             lock (_sync)
             {
                 phase = _phase;
                 message = _message;
-                claim = _claim;
+                link = _link;
                 secret = _secret;
             }
 
@@ -298,9 +392,9 @@ namespace PlayitPlugin.Core
                 }
             }
 
-            if (phase == ConnectionPhase.WaitingForApproval && claim?.Problem is string claimProblem)
+            if (phase == ConnectionPhase.WaitingForApproval && link?.Problem is string linkProblem)
             {
-                message = claimProblem;
+                message = linkProblem;
             }
 
             var rows = RowsFor(plans, snapshot);
@@ -314,7 +408,8 @@ namespace PlayitPlugin.Core
             {
                 Phase = phase.ToString(),
                 Message = message,
-                ClaimUrl = phase == ConnectionPhase.WaitingForApproval && claim != null ? _endpoints.ClaimUrl(claim.Code) : null,
+                LinkCodeUrl = _endpoints.LinkCodeUrl,
+                ApprovalUrl = phase == ConnectionPhase.WaitingForApproval ? link?.ApprovalUrl : null,
                 HasPremium = snapshot?.HasPremium ?? false,
                 AccountStatus = snapshot?.AccountStatus,
                 AgentState = _agent.State.ToString(),
@@ -347,69 +442,11 @@ namespace PlayitPlugin.Core
             return snapshot?.Tunnels.FirstOrDefault(t => t.AmpId == plan.Key);
         }
 
-        public async Task<ActionView> CreateTunnelAsync(string planKey, CancellationToken cancel)
-        {
-            string? secret;
-            lock (_sync)
-            {
-                secret = _phase == ConnectionPhase.Connected ? _secret : null;
-            }
-
-            if (secret == null)
-            {
-                return ActionView.Failure("Connect to playit.gg first.");
-            }
-
-            var plan = TunnelPlanner.Plan(_ports.GetGamePorts()).FirstOrDefault(p => p.Key == planKey);
-            if (plan == null)
-            {
-                return ActionView.Failure("That port is no longer part of an AMP instance.");
-            }
-
-            if (!_creating.TryAdd(planKey, 0))
-            {
-                return ActionView.Failure("This tunnel is already being created.");
-            }
-
-            try
-            {
-                /* fresh, so a tunnel created moments ago by another tab isn't created twice */
-                var snapshot = await GetSnapshotAsync(secret, fresh: true).ConfigureAwait(false);
-                if (TunnelFor(snapshot, plan) != null)
-                {
-                    return ActionView.Success("This port already has a tunnel.");
-                }
-
-                if (!snapshot.IsSelfManaged)
-                {
-                    return ActionView.Failure("playit.gg reports this agent is not self-managed, so it can't create tunnels.");
-                }
-
-                var id = await _api.CreateTunnelAsync(secret, plan, cancel).ConfigureAwait(false);
-                InvalidateSnapshot();
-                _log.Info($"Created playit tunnel {id} ({plan.TunnelType ?? plan.PortType.Label()}) for {plan.ServerName} port {plan.LocalPort}.");
-                return ActionView.Success();
-            }
-            catch (PlayitApiException error) when (error.IsAgentKeyRejected)
-            {
-                HandleSecretRejected(secret);
-                return ActionView.Failure(SecretRejectedMessage);
-            }
-            catch (PlayitApiException error)
-            {
-                return ActionView.Failure(DescribeCreateError(error));
-            }
-            finally
-            {
-                _creating.TryRemove(planKey, out _);
-            }
-        }
-
         /// <summary>
-        /// Points a Geyser at playit, adding its tunnel first when it has none. A standalone Geyser is also pointed
-        /// at the Java instance <paramref name="javaKey"/>, since nothing else tells it where to forward players.
+        /// Points a Geyser at its playit tunnel. A standalone Geyser is also pointed at the Java instance
+        /// <paramref name="javaKey"/>, since nothing else tells it where to forward players.
         /// </summary>
-        public async Task<ActionView> ConfigureGeyserAsync(string planKey, string? javaKey, CancellationToken cancel)
+        public async Task<ActionView> ConfigureGeyserAsync(string planKey, string? javaKey)
         {
             string? secret;
             lock (_sync)
@@ -441,16 +478,6 @@ namespace PlayitPlugin.Core
 
             try
             {
-                var snapshot = await GetSnapshotAsync(secret, fresh: true).ConfigureAwait(false);
-                if (TunnelFor(snapshot, plan) == null)
-                {
-                    var created = await CreateTunnelAsync(planKey, cancel).ConfigureAwait(false);
-                    if (!created.Ok)
-                    {
-                        return created;
-                    }
-                }
-
                 return await SetUpGeyserAsync(secret, plan, java).ConfigureAwait(false);
             }
             catch (PlayitApiException error)
@@ -469,7 +496,7 @@ namespace PlayitPlugin.Core
             var plan = plans.FirstOrDefault(p => p.Key == planKey && p.Geyser != null);
             if (plan == null)
             {
-                return new GeyserSetupView { Key = planKey, InstanceName = "", HasTunnel = false, Settings = [], Problem = "That Geyser is no longer part of an AMP instance." };
+                return new GeyserSetupView { Key = planKey, InstanceName = "", Settings = [], Problem = "That Geyser is no longer part of an AMP instance." };
             }
 
             string? secret;
@@ -519,7 +546,6 @@ namespace PlayitPlugin.Core
             {
                 Key = plan.Key,
                 InstanceName = plan.ServerName,
-                HasTunnel = TunnelFor(snapshot, plan) != null,
                 JavaInstances = javas?.Select(j => new JavaInstanceView(j.Key, j.Name)).ToList(),
                 JavaKey = java?.Key,
                 Settings = settings,
@@ -693,19 +719,18 @@ namespace PlayitPlugin.Core
 
         public void Dispose()
         {
-            _portCheck?.Dispose();
+            _tunnelCheckTimer?.Dispose();
             BeginWork(ConnectionPhase.NotConnected, null);
             _agent.Dispose();
         }
 
-        /// <summary>Compares tunnels with AMP's ports when no open tab does, since AMP moves ports from other pages.</summary>
-        private async Task CheckPortsAsync()
+        /// <summary>
+        /// Creates the tunnel of each row that has none, and compares tunnels with AMP's ports when no open tab
+        /// does, since AMP moves ports from other pages. One check runs at a time.
+        /// </summary>
+        internal async Task CheckTunnelsAsync(DateTime now)
         {
-            if (Interlocked.Exchange(ref _checkingPorts, 1) == 1)
-            {
-                return;
-            }
-
+            await _tunnelCheck.WaitAsync().ConfigureAwait(false);
             try
             {
                 string? secret;
@@ -722,7 +747,9 @@ namespace PlayitPlugin.Core
                 var snapshot = await GetSnapshotAsync(secret, fresh: false).ConfigureAwait(false);
                 if (snapshot.IsSelfManaged)
                 {
-                    StartPortUpdates(secret, TunnelPlanner.Plan(_ports.GetGamePorts()), snapshot);
+                    var plans = TunnelPlanner.Plan(_ports.GetGamePorts());
+                    StartPortUpdates(secret, plans, snapshot);
+                    await CreateMissingTunnelsAsync(secret, plans, snapshot, now).ConfigureAwait(false);
                 }
             }
             catch (PlayitApiException error) when (error.IsAgentKeyRejected)
@@ -731,13 +758,96 @@ namespace PlayitPlugin.Core
             }
             catch (Exception error)
             {
-                LogOnce($"Checking tunnel ports failed: {error.Message}");
+                LogOnce($"Checking tunnels failed: {error.Message}");
             }
             finally
             {
-                Interlocked.Exchange(ref _checkingPorts, 0);
+                _tunnelCheck.Release();
             }
         }
+
+        /// <summary>
+        /// Creates each missing tunnel in turn. A row whose create failed waits <see cref="CreateRetryDelay"/>.
+        /// When playit can't be reached or rate limits the plugin, the next row would fail the same way, so the
+        /// rest wait for the next check.
+        /// </summary>
+        private async Task CreateMissingTunnelsAsync(string secret, IReadOnlyList<TunnelPlan> plans, AgentSnapshot snapshot, DateTime now)
+        {
+            lock (_sync)
+            {
+                foreach (var gone in _createFailures.Keys.Where(key => !plans.Any(p => p.Key == key)).ToList())
+                {
+                    _createFailures.Remove(gone);
+                }
+            }
+
+            foreach (var plan in plans)
+            {
+                if (TunnelFor(snapshot, plan) != null)
+                {
+                    continue;
+                }
+
+                CreateFailure? previous;
+                lock (_sync)
+                {
+                    previous = _createFailures.GetValueOrDefault(plan.Key);
+                }
+
+                if (previous != null && now - previous.At < CreateRetryDelay)
+                {
+                    continue;
+                }
+
+                string problem;
+                var endsCheck = false;
+                try
+                {
+                    using var timeout = new CancellationTokenSource(CreateTimeout);
+                    var id = await _api.CreateTunnelAsync(secret, plan, timeout.Token).ConfigureAwait(false);
+                    InvalidateSnapshot();
+                    lock (_sync)
+                    {
+                        _createFailures.Remove(plan.Key);
+                    }
+
+                    _log.Info($"Created playit tunnel {id} ({plan.TunnelType ?? plan.PortType.Label()}) for {plan.ServerName} port {plan.LocalPort}.");
+                    continue;
+                }
+                catch (PlayitApiException error) when (error.IsAgentKeyRejected)
+                {
+                    HandleSecretRejected(secret);
+                    return;
+                }
+                catch (PlayitApiException error)
+                {
+                    problem = DescribeCreateError(error);
+                    endsCheck = error.Kind != PlayitApiErrorKind.Fail;
+                }
+                catch (OperationCanceledException)
+                {
+                    problem = "playit.gg didn't answer in time.";
+                    endsCheck = true;
+                }
+
+                lock (_sync)
+                {
+                    _createFailures[plan.Key] = new CreateFailure(problem, now);
+                }
+
+                if (previous?.Message != problem)
+                {
+                    _log.Warning($"Could not create a playit tunnel for {plan.ServerName} port {plan.LocalPort}: {problem}");
+                }
+
+                if (endsCheck)
+                {
+                    return;
+                }
+            }
+        }
+
+        private sealed record CreateFailure(string Message, DateTime At);
 
         /// <summary>Starts moving each tunnel whose local port isn't the one AMP gives its game, as the remapper allows.</summary>
         private void StartPortUpdates(string secret, IReadOnlyList<TunnelPlan> plans, AgentSnapshot snapshot)
@@ -801,8 +911,13 @@ namespace PlayitPlugin.Core
             /* fresh, since the token of a tunnel created moments ago isn't in the cached snapshot */
             var snapshot = await GetSnapshotAsync(secret, fresh: true).ConfigureAwait(false);
             var tunnel = TunnelFor(snapshot, plan);
-            var token = tunnel?.NetherNetToken;
-            if (tunnel == null || token == null)
+            if (tunnel == null)
+            {
+                return ActionView.Failure("This Geyser has no tunnel yet.");
+            }
+
+            var token = tunnel.NetherNetToken;
+            if (token == null)
             {
                 return ActionView.Failure("playit.gg didn't return the tunnel's NetherNet token.");
             }
@@ -825,34 +940,43 @@ namespace PlayitPlugin.Core
             return new ActionView { Ok = true, Restart = new RestartView(plan.Key, plan.ServerName, _restarter.IsRunning(plan.InstanceId)) };
         }
 
-        private async Task RunClaimAsync(ClaimFlow claim, Work work)
+        private void WaitForApproval(PendingLink link)
         {
-            string? secret;
+            var work = BeginWork(ConnectionPhase.WaitingForApproval, null, link);
+            _ = Task.Run(() => RunLinkAsync(link, work));
+        }
+
+        private async Task RunLinkAsync(PendingLink link, Work work)
+        {
+            LinkStatus status;
             try
             {
-                secret = await claim.RunAsync(work.Cancel.Token).ConfigureAwait(false);
+                status = await link.WaitAsync(_api, _linkPollInterval, work.Cancel.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 return;
             }
+            catch (PlayitApiException error) when (error is { Kind: PlayitApiErrorKind.Fail, Code: "AgentNotFound" })
+            {
+                EndLink(work, "playit.gg did not find this agent. Get a new link code to connect again.");
+                return;
+            }
             catch (Exception error)
             {
-                _log.Error($"playit claim failed: {error}");
+                _log.Error($"Waiting for approval on playit.gg failed: {error}");
                 FinishWork(work, ConnectionPhase.Failed, $"Connecting failed: {error.Message}");
                 return;
             }
 
-            if (secret == null)
+            switch (status)
             {
-                var (phase, message) = claim.Stage switch
-                {
-                    ClaimStage.Rejected => (ConnectionPhase.NotConnected, "The agent was not approved on playit.gg."),
-                    ClaimStage.Expired => (ConnectionPhase.NotConnected, "The claim link expired. Connect again for a new one."),
-                    _ => (ConnectionPhase.Failed, claim.Problem ?? "Connecting to playit.gg failed."),
-                };
-                FinishWork(work, phase, message);
-                return;
+                case LinkStatus.Rejected:
+                    EndLink(work, "The connection was rejected on playit.gg.");
+                    return;
+                case LinkStatus.Expired:
+                    EndLink(work, "The connection was not approved within 24 hours. Get a new link code to connect again.");
+                    return;
             }
 
             if (!IsCurrent(work))
@@ -862,15 +986,16 @@ namespace PlayitPlugin.Core
 
             try
             {
-                _secretFile.Write(secret);
+                File.Delete(_paths.PendingLinkFile);
             }
-            catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException)
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
-                FinishWork(work, ConnectionPhase.Failed, $"Could not save the agent secret to {_paths.SecretFile}: {error.Message}");
+                FinishWork(work, ConnectionPhase.Failed, $"Could not delete {_paths.PendingLinkFile}: {error.Message}");
                 return;
             }
 
             _log.Info("Connected to playit.gg.");
+            var secret = link.Secret;
             lock (_sync)
             {
                 if (!ReferenceEquals(_work, work))
@@ -878,7 +1003,7 @@ namespace PlayitPlugin.Core
                     return;
                 }
 
-                _claim = null;
+                _link = null;
                 _secret = secret;
                 _phase = ConnectionPhase.StartingAgent;
             }
@@ -893,8 +1018,8 @@ namespace PlayitPlugin.Core
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(work.Cancel.Token);
                 timeout.CancelAfter(DownloadTimeout);
-                _downloadingAgent = !await _release!.IsInstalledAsync(_paths.AgentDirectory, timeout.Token).ConfigureAwait(false);
-                executable = await _release.InstallAsync(_paths.AgentDirectory, _http, timeout.Token).ConfigureAwait(false);
+                _downloadingAgent = _endpoints.PlayitdPath == null && !await _release!.IsInstalledAsync(_paths.AgentDirectory, timeout.Token).ConfigureAwait(false);
+                executable = _endpoints.PlayitdPath ?? await _release!.InstallAsync(_paths.AgentDirectory, _http, timeout.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (work.Cancel.IsCancellationRequested)
             {
@@ -919,18 +1044,22 @@ namespace PlayitPlugin.Core
             _agent.Start(executable);
             if (!FinishWork(work, ConnectionPhase.Connected, null))
             {
-                /* newer work, such as a new claim, replaced this start */
+                /* newer work, such as a new link, replaced this start */
                 _agent.Stop();
+                return;
             }
+
+            await CheckTunnelsAsync(DateTime.UtcNow).ConfigureAwait(false);
         }
 
         private async Task<AgentSnapshot> GetSnapshotAsync(string secret, bool fresh)
         {
             Task<AgentSnapshot> fetch;
             int version;
+            var maxAge = _agent.PushesState ? PushedSnapshotMaxAge : SnapshotMaxAge;
             lock (_sync)
             {
-                if (!fresh && _snapshot != null && DateTime.UtcNow - _snapshotAt < SnapshotMaxAge)
+                if (!fresh && _snapshot != null && _time.GetUtcNow().UtcDateTime - _snapshotAt < maxAge)
                 {
                     return _snapshot;
                 }
@@ -954,7 +1083,7 @@ namespace PlayitPlugin.Core
                     if (version == _snapshotVersion && _secret == secret)
                     {
                         _snapshot = snapshot;
-                        _snapshotAt = DateTime.UtcNow;
+                        _snapshotAt = _time.GetUtcNow().UtcDateTime;
                     }
                 }
 
@@ -1048,6 +1177,23 @@ namespace PlayitPlugin.Core
             return result;
         }
 
+        /// <summary>playitd pushed a change to its tunnels or state.</summary>
+        private void OnAgentStateChanged()
+        {
+            InvalidateSnapshot();
+            if (Interlocked.Exchange(ref _pushedCheckScheduled, 1) == 1)
+            {
+                return;
+            }
+
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(PushedChangeDelay).ConfigureAwait(false);
+                Volatile.Write(ref _pushedCheckScheduled, 0);
+                await CheckTunnelsAsync(DateTime.UtcNow).ConfigureAwait(false);
+            });
+        }
+
         private void InvalidateSnapshot()
         {
             lock (_sync)
@@ -1060,7 +1206,7 @@ namespace PlayitPlugin.Core
 
         /// <summary>
         /// A rejected secret stays on disk. If the rejection was a playit outage, the next AMP start recovers.
-        /// Otherwise the next claim replaces it.
+        /// Otherwise the next link replaces it.
         /// </summary>
         private void HandleSecretRejected(string secret)
         {
@@ -1078,8 +1224,8 @@ namespace PlayitPlugin.Core
             _log.Warning("playit.gg rejected the agent secret. The agent was probably deleted on playit.gg.");
         }
 
-        /// <summary>Cancels in-flight claims and downloads, and moves to a new phase.</summary>
-        private Work BeginWork(ConnectionPhase phase, string? secret, ClaimFlow? claim = null)
+        /// <summary>Cancels in-flight approval waits and downloads, and moves to a new phase.</summary>
+        private Work BeginWork(ConnectionPhase phase, string? secret, PendingLink? link = null)
         {
             var work = new Work();
             Work previous;
@@ -1089,11 +1235,12 @@ namespace PlayitPlugin.Core
                 _work = work;
                 _phase = phase;
                 _message = null;
-                _claim = claim;
+                _link = link;
                 _secret = secret;
                 _snapshot = null;
                 _snapshotFetch = null;
                 _snapshotVersion++;
+                _createFailures.Clear();
             }
 
             previous.Cancel.Cancel();
@@ -1114,7 +1261,7 @@ namespace PlayitPlugin.Core
                 _message = message;
                 if (phase != ConnectionPhase.WaitingForApproval)
                 {
-                    _claim = null;
+                    _link = null;
                 }
 
                 return true;
@@ -1129,20 +1276,61 @@ namespace PlayitPlugin.Core
             }
         }
 
-        /// <summary>False, with the phase set to Failed, when the secret file exists but can't be read.</summary>
-        private bool TryReadSecret(out string? secret)
+        /// <summary>
+        /// Reads the saved agent: its secret, and whether that secret still waits for approval. Returns why that
+        /// failed, with the phase set to Failed, or null.
+        /// </summary>
+        private string? ReadAgent(out string? secret, out PendingLink? link)
         {
             try
             {
                 secret = _secretFile.Read();
-                return true;
+                link = PendingLink.Read(_paths.PendingLinkFile, secret);
+                return null;
             }
-            catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException)
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
             {
                 secret = null;
-                _log.Error($"Could not read {_paths.SecretFile}: {error.Message}");
-                SetPhase(ConnectionPhase.Failed, $"Could not read {_paths.SecretFile}: {error.Message}");
-                return false;
+                link = null;
+                var problem = $"Could not read the saved playit agent: {error.Message}";
+                _log.Error(problem);
+                SetPhase(ConnectionPhase.Failed, problem);
+                return problem;
+            }
+        }
+
+        /// <summary>Ends a wait for approval that won't be approved. The agent's key is discarded so a new code can be entered.</summary>
+        private void EndLink(Work work, string message)
+        {
+            if (!IsCurrent(work))
+            {
+                return;
+            }
+
+            _log.Info(message);
+
+            /* Failed keeps the key, so Try again reaches this again instead of a new code resuming the old wait */
+            var problem = DiscardLink();
+            FinishWork(work, problem == null ? ConnectionPhase.NotConnected : ConnectionPhase.Failed, problem ?? message);
+        }
+
+        /// <summary>
+        /// Deletes the secret before the pending link file. A crash between the two leaves a pending link file
+        /// alone, which the next read deletes. Returns why deleting failed, or null.
+        /// </summary>
+        private string? DiscardLink()
+        {
+            try
+            {
+                _secretFile.Delete();
+                File.Delete(_paths.PendingLinkFile);
+                return null;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                var problem = $"Could not delete the saved playit agent: {error.Message}";
+                _log.Error(problem);
+                return problem;
             }
         }
 
@@ -1182,6 +1370,12 @@ namespace PlayitPlugin.Core
         private TunnelRowView ToView(TunnelPlan plan, PlayitTunnel? tunnel, bool serverHasOtherRows, DateTime now)
         {
             var portMismatch = tunnel?.LocalPort is int tunnelPort && tunnelPort != plan.LocalPort;
+            string? createProblem;
+            lock (_sync)
+            {
+                createProblem = tunnel == null ? _createFailures.GetValueOrDefault(plan.Key)?.Message : null;
+            }
+
             return new TunnelRowView
             {
                 Key = plan.Key,
@@ -1201,9 +1395,10 @@ namespace PlayitPlugin.Core
                 TunnelId = tunnel?.Id,
                 TunnelName = tunnel?.Name,
                 Address = tunnel?.Address,
-                TunnelProblem = tunnel?.Problem,
+                TunnelProblem = tunnel?.Problem ?? createProblem,
                 UpgradeUrl = tunnel?.PremiumFixesProblem == true ? _endpoints.UpgradeUrl : null,
                 ConfigureUrl = tunnel == null ? null : _endpoints.TunnelUrl(tunnel.Id),
+                ApproveUrl = tunnel?.WaitsForApproval == true ? _endpoints.ApproveTunnelUrl(tunnel.Id) : null,
                 PortMismatch = portMismatch,
                 PortUpdate = portMismatch ? _remapper.StatusOf(tunnel!.Id, plan.LocalPort, now) : null,
             };
@@ -1243,24 +1438,21 @@ namespace PlayitPlugin.Core
 
         private static string DescribeCreateError(PlayitApiException error)
         {
-            return error.Kind switch
-            {
-                PlayitApiErrorKind.Transport => $"Could not reach playit.gg: {error.Code}",
-                PlayitApiErrorKind.UnexpectedResponse => $"playit.gg sent a response this plugin doesn't understand: {error.Code}",
-                PlayitApiErrorKind.Error => $"playit.gg returned an error ({error.ErrorType}): {error.Code}",
-                _ => error.Code switch
+            return error.Kind != PlayitApiErrorKind.Fail
+                ? error.Describe()
+                : error.Code switch
                 {
                     "RequiresPlayitPremium" => "playit.gg requires Premium for TCP tunnels other than Minecraft Java and Terraria.",
                     "RequiresVerifiedAccount" => "Verify your playit.gg email address to create tunnels for this game.",
-                    "AgentVersionTooOld" => "playitd has not registered with playit.gg yet. Try again once the agent shows as running.",
+                    "AgentVersionTooOld" => "playitd has not registered with playit.gg yet.",
                     "AccountTunnelLimitReached" => "Your playit.gg account has reached its tunnel limit.",
-                    "AccountUnassignedTunnelLimitReached" => "Your playit.gg account has too many tunnels waiting for an address. Try again when they have one.",
+                    "AccountUnassignedTunnelLimitReached" => "Your playit.gg account has too many tunnels waiting for an address. Approve or delete one on playit.gg.",
+                    "EndpointNotAllowedForLinkedAgent" => "playit.gg does not let this agent choose the tunnel's public address.",
                     "TunnelTypeBlockedOnRegion" => "playit.gg does not allow this tunnel type in the global region.",
                     "InvalidPortCount" => "playit.gg does not accept a tunnel with this many ports.",
                     "AccountHasFlaggedTunnel" => "Your playit.gg account has a flagged tunnel. Resolve it on playit.gg first.",
                     _ => $"playit.gg refused the tunnel: {error.Code}",
-                },
-            };
+                };
         }
 
         /// <summary>Background work for one connect attempt. Replacing it cancels the old attempt.</summary>

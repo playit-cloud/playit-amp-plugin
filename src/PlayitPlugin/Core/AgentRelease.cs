@@ -14,6 +14,7 @@ namespace PlayitPlugin.Core
     /// </summary>
     public sealed record AgentRelease(string AssetName, string Sha256, string FileName)
     {
+        // TODO: move to the first playitd release that has --ipc stdio. Until then, set playitd_path in endpoints.json.
         public const string Version = "2.1.0";
 
         /// <summary>Largest playitd download accepted. Release assets are under 10 MB.</summary>

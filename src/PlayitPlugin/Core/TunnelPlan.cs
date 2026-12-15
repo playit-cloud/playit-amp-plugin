@@ -13,7 +13,7 @@ namespace PlayitPlugin.Core
         public const string AmpIdField = "amp_id";
 
         /// <summary>
-        /// Identifies the plan in CreateTunnel calls, and its tunnel through <see cref="AmpIdField"/>. It is the key
+        /// Identifies the plan in the panel's calls, and its tunnel through <see cref="AmpIdField"/>. It is the key
         /// of the AMP port the tunnel forwards to.
         /// </summary>
         public required string Key { get; init; }

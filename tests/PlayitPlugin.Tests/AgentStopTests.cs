@@ -22,7 +22,7 @@ namespace PlayitPlugin.Tests
         public async Task StoppedAgentStaysStoppedAcrossAmpRestarts()
         {
             /* the user stopped the agent, then AMP restarted */
-            var paths = new PluginPaths(_directory, Guid.NewGuid());
+            var paths = new PluginPaths(_directory);
             Directory.CreateDirectory(_directory);
             new SecretFile(paths.SecretFile).Write(Secret);
             File.WriteAllText(paths.AgentStoppedFile, "");

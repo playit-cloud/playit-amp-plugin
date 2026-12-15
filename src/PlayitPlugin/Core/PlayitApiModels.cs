@@ -49,10 +49,13 @@ namespace PlayitPlugin.Core
 
     internal sealed record NoParameters;
 
-    /// <summary>VariantId lets the claim page name the agent "AMP" before playitd registers.</summary>
-    internal sealed record ClaimSetupRequest(string Code, string AgentType, string Version, Guid VariantId);
+    /// <summary>api2's ReqAgentsLinkSubmitV1. Platform is one of api2's Platform names, such as linux.</summary>
+    internal sealed record LinkSubmitRequest(string Code, AgentVariantDetails AgentDetails, string Platform);
 
-    internal sealed record ClaimExchangeRequest(string Code);
+    /// <summary>api2 registers the pending agent at this variant version, so it must be a published one.</summary>
+    internal sealed record AgentVariantDetails(Guid VariantId, int VersionMajor, int VersionMinor, int VersionPatch);
+
+    internal sealed record LinkStatusRequest(string AgentSecretKey);
 
     /// <summary>api2's ReqTunnelsCreateV1.</summary>
     internal sealed record CreateTunnelRequest(string Name, Tagged Protocol, TunnelOriginRequest Origin, Tagged Endpoint, bool Enabled);
@@ -161,9 +164,12 @@ namespace PlayitPlugin.Core
 
     internal sealed record AgentConfigField(string Name, string Value);
 
-    /* /claim/exchange and /v1/tunnels/create */
+    /* /v1/agents/link/submit, /v1/agents/link/status and /v1/tunnels/create */
 
-    internal sealed record ClaimedSecret(string SecretKey);
+    /// <summary>api2's AgentLinkSubmitted.</summary>
+    public sealed record LinkedAgent(Guid AgentId, string AgentSecretKey, string ApprovalUrl);
+
+    internal sealed record LinkStatusResponse(LinkStatus Status);
 
     internal sealed record CreatedTunnel(Guid Id);
 }

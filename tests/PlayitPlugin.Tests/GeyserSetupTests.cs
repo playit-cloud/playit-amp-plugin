@@ -81,7 +81,7 @@ namespace PlayitPlugin.Tests
 
         private PlayitService Service(IReadOnlyList<GamePort> ports)
         {
-            var paths = new PluginPaths(Path.Combine(_directory, Guid.NewGuid().ToString("N")), Guid.NewGuid());
+            var paths = new PluginPaths(Path.Combine(_directory, Guid.NewGuid().ToString("N")));
             return new PlayitService(paths, new PlayitEndpoints(new Uri("https://api.test"), new Uri("https://web.test")), new FakePlayit().Api_Http(), new FixedPorts(ports), new NoRestarts(), new SilentLog(), "test");
         }
 

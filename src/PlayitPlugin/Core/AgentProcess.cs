@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -15,9 +15,13 @@ namespace PlayitPlugin.Core
         Restarting,
     }
 
+    /// <summary>A started playitd: its stdout and stdin, a task that ends with its exit code, and a way to kill it.</summary>
+    public sealed record AgentChild(TextReader Output, TextWriter Input, Task<int> Exited, Action Kill);
+
     /// <summary>
     /// Runs playitd as a child of AMP and restarts it when it exits. playitd reads its tunnels from playit's API,
-    /// so it only needs the secret file.
+    /// so it only needs the secret file. It serves its IPC protocol on its stdin and stdout, and exits when its
+    /// stdin closes, including when AMP exits without running the plugin's shutdown.
     /// </summary>
     public sealed class AgentProcess : IDisposable
     {
@@ -27,6 +31,9 @@ namespace PlayitPlugin.Core
         /// <summary>A run this long resets the restart delay.</summary>
         private static readonly TimeSpan StableRun = TimeSpan.FromMinutes(2);
 
+        /// <summary>How long Stop waits for playitd to exit after closing its stdin, before killing it.</summary>
+        private static readonly TimeSpan StopWait = TimeSpan.FromSeconds(3);
+
         private const int OutputLines = 20;
         private const int OutputLineLength = 300;
 
@@ -34,21 +41,28 @@ namespace PlayitPlugin.Core
         private readonly PlayitEndpoints _endpoints;
         private readonly IPluginLog _log;
         private readonly string _pluginVersion;
+        private readonly Action _stateChanged;
+        private readonly Func<string, AgentChild> _launch;
         private readonly object _sync = new();
         private readonly Queue<string> _output = new();
 
         private CancellationTokenSource? _stop;
         private Task? _supervisor;
-        private Process? _process;
+        private AgentChild? _child;
+        private AgentChannel? _channel;
         private AgentProcessState _state = AgentProcessState.Stopped;
         private string? _lastExit;
 
-        public AgentProcess(PluginPaths paths, PlayitEndpoints endpoints, IPluginLog log, string pluginVersion)
+        /// <param name="stateChanged">Called when playitd reports a change to its tunnels or state.</param>
+        /// <param name="launch">Starts playitd from its path. Tests pass a fake playitd.</param>
+        public AgentProcess(PluginPaths paths, PlayitEndpoints endpoints, IPluginLog log, string pluginVersion, Action stateChanged, Func<string, AgentChild>? launch = null)
         {
             _paths = paths;
             _endpoints = endpoints;
             _log = log;
             _pluginVersion = pluginVersion;
+            _stateChanged = stateChanged;
+            _launch = launch ?? Launch;
         }
 
         public AgentProcessState State
@@ -58,6 +72,18 @@ namespace PlayitPlugin.Core
                 lock (_sync)
                 {
                     return _state;
+                }
+            }
+        }
+
+        /// <summary>True while playitd runs and pushes each change to its state.</summary>
+        public bool PushesState
+        {
+            get
+            {
+                lock (_sync)
+                {
+                    return _channel?.IsSubscribed == true;
                 }
             }
         }
@@ -77,7 +103,6 @@ namespace PlayitPlugin.Core
         public void Start(string executable)
         {
             Stop();
-            KillOrphan();
 
             var stop = new CancellationTokenSource();
             lock (_sync)
@@ -92,26 +117,40 @@ namespace PlayitPlugin.Core
         {
             CancellationTokenSource? stop;
             Task? supervisor;
-            Process? process;
             lock (_sync)
             {
                 stop = _stop;
                 supervisor = _supervisor;
-                process = _process;
                 _stop = null;
                 _supervisor = null;
             }
 
-            if (stop == null)
+            if (stop == null || supervisor == null)
             {
                 return;
             }
 
             stop.Cancel();
-            TryKill(process);
+            AgentChannel? channel;
+            lock (_sync)
+            {
+                channel = _channel;
+            }
+
+            channel?.Close();
             try
             {
-                supervisor?.Wait(TimeSpan.FromSeconds(5));
+                if (!supervisor.Wait(StopWait))
+                {
+                    AgentChild? child;
+                    lock (_sync)
+                    {
+                        child = _child;
+                    }
+
+                    child?.Kill();
+                    supervisor.Wait(StopWait);
+                }
             }
             catch (AggregateException)
             {
@@ -132,15 +171,30 @@ namespace PlayitPlugin.Core
             while (!stop.IsCancellationRequested)
             {
                 var startedAt = Stopwatch.StartNew();
-                Process? process = null;
+                AgentChild? child = null;
                 try
                 {
-                    process = Launch(executable);
-                    await process.WaitForExitAsync(stop).ConfigureAwait(false);
-                    RecordExit($"playitd exited with code {process.ExitCode}");
-                }
-                catch (OperationCanceledException) when (stop.IsCancellationRequested)
-                {
+                    child = _launch(executable);
+                    var channel = new AgentChannel(child.Output, child.Input, _log, _stateChanged);
+                    lock (_sync)
+                    {
+                        _child = child;
+                        _channel = channel;
+                        _state = AgentProcessState.Running;
+                    }
+
+                    /* Stop cancelled before it could see this channel to close */
+                    if (stop.IsCancellationRequested)
+                    {
+                        channel.Close();
+                    }
+
+                    _ = channel.RunAsync();
+                    var code = await child.Exited.ConfigureAwait(false);
+                    if (!stop.IsCancellationRequested)
+                    {
+                        RecordExit($"playitd exited with code {code}");
+                    }
                 }
                 catch (Exception error)
                 {
@@ -148,9 +202,13 @@ namespace PlayitPlugin.Core
                 }
                 finally
                 {
-                    ClearProcess();
-                    TryKill(process);
-                    process?.Dispose();
+                    lock (_sync)
+                    {
+                        _child = null;
+                        _channel = null;
+                    }
+
+                    child?.Kill();
                 }
 
                 if (stop.IsCancellationRequested)
@@ -179,21 +237,27 @@ namespace PlayitPlugin.Core
             SetState(AgentProcessState.Stopped);
         }
 
-        private Process Launch(string executable)
+        private AgentChild Launch(string executable)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_paths.LogFile)!);
+
+            /* playitd speaks UTF-8. A byte order mark would break the first line it reads. */
+            var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
             var start = new ProcessStartInfo(executable)
             {
                 WorkingDirectory = _paths.DataDirectory,
                 UseShellExecute = false,
+                RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
+                StandardInputEncoding = utf8,
+                StandardOutputEncoding = utf8,
                 CreateNoWindow = true,
             };
             start.ArgumentList.Add("--secret-path");
             start.ArgumentList.Add(_paths.SecretFile);
-            start.ArgumentList.Add("--socket-path");
-            start.ArgumentList.Add(_paths.SocketPath);
+            start.ArgumentList.Add("--ipc");
+            start.ArgumentList.Add("stdio");
             start.ArgumentList.Add("--log-path");
             start.ArgumentList.Add(_paths.LogFile);
             File.WriteAllText(_paths.VersionOverridesFile, AmpAgentVariant.Released.ToVersionOverrides(_pluginVersion));
@@ -202,7 +266,6 @@ namespace PlayitPlugin.Core
             start.Environment["API_BASE"] = _endpoints.ApiBaseForAgent;
 
             var process = new Process { StartInfo = start };
-            process.OutputDataReceived += (_, line) => AddOutput(line.Data);
             process.ErrorDataReceived += (_, line) => AddOutput(line.Data);
             try
             {
@@ -214,52 +277,17 @@ namespace PlayitPlugin.Core
                 throw;
             }
 
-            process.BeginOutputReadLine();
             process.BeginErrorReadLine();
-
-            File.WriteAllText(_paths.PidFile, process.Id.ToString(CultureInfo.InvariantCulture));
-            lock (_sync)
-            {
-                _process = process;
-                _state = AgentProcessState.Running;
-            }
-
             _log.Info($"Started playitd (pid {process.Id}).");
-            return process;
+            return new AgentChild(process.StandardOutput, process.StandardInput, ExitCodeOf(process), () => TryKill(process));
         }
 
-        /// <summary>
-        /// AMP can exit without running the plugin's shutdown, such as when it is killed. A playitd left behind
-        /// would keep serving the same tunnels next to the new one, so it is stopped before starting another.
-        /// </summary>
-        private void KillOrphan()
+        private static async Task<int> ExitCodeOf(Process process)
         {
-            try
-            {
-                if (!File.Exists(_paths.PidFile) || !int.TryParse(File.ReadAllText(_paths.PidFile).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var pid))
-                {
-                    return;
-                }
-
-                /* the pid survives reboots and may now belong to another program, such as an installed playit service */
-                using var orphan = Process.GetProcessById(pid);
-                var executable = orphan.MainModule?.FileName;
-                var ours = Path.GetFullPath(_paths.AgentDirectory) + Path.DirectorySeparatorChar;
-                var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-                if (executable != null && Path.GetFullPath(executable).StartsWith(ours, comparison))
-                {
-                    _log.Warning($"Stopping playitd left over from a previous run (pid {pid}).");
-                    orphan.Kill(entireProcessTree: true);
-                }
-            }
-            catch (ArgumentException)
-            {
-                /* no process with that id */
-            }
-            catch (Exception error) when (error is IOException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
-            {
-                _log.Warning($"Could not check for a leftover playitd: {error.Message}");
-            }
+            await process.WaitForExitAsync().ConfigureAwait(false);
+            var code = process.ExitCode;
+            process.Dispose();
+            return code;
         }
 
         private void AddOutput(string? line)
@@ -291,14 +319,6 @@ namespace PlayitPlugin.Core
             }
 
             _log.Warning(message);
-        }
-
-        private void ClearProcess()
-        {
-            lock (_sync)
-            {
-                _process = null;
-            }
         }
 
         private void SetState(AgentProcessState state)

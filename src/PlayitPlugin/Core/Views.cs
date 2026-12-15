@@ -16,7 +16,11 @@ namespace PlayitPlugin.Core
         /// <summary>Why the plugin is in its phase, or what went wrong. Null when there is nothing to explain.</summary>
         public string? Message { get; init; }
 
-        public string? ClaimUrl { get; init; }
+        /// <summary>The playit.gg page that gives the user a link code.</summary>
+        public required string LinkCodeUrl { get; init; }
+
+        /// <summary>Where the user approves the agent, while <see cref="Phase"/> is WaitingForApproval.</summary>
+        public string? ApprovalUrl { get; init; }
 
         public bool HasPremium { get; init; }
 
@@ -48,7 +52,7 @@ namespace PlayitPlugin.Core
 
     public sealed class TunnelRowView
     {
-        /// <summary>Identifies the row in <c>CreateTunnel</c> calls.</summary>
+        /// <summary>Identifies the row in the panel's calls, such as <c>SetUpBedrock</c>.</summary>
         public required string Key { get; init; }
 
         public required string ServerName { get; init; }
@@ -87,6 +91,7 @@ namespace PlayitPlugin.Core
 
         public string? Address { get; init; }
 
+        /// <summary>playit's problem with the tunnel, or why creating it failed.</summary>
         public string? TunnelProblem { get; init; }
 
         /// <summary>playit.gg's upgrade page, set when Premium fixes <see cref="TunnelProblem"/>.</summary>
@@ -94,6 +99,9 @@ namespace PlayitPlugin.Core
 
         /// <summary>The tunnel's page on playit.gg.</summary>
         public string? ConfigureUrl { get; init; }
+
+        /// <summary>Where the account owner gives the tunnel its public address. Set while the tunnel waits for that.</summary>
+        public string? ApproveUrl { get; init; }
 
         /// <summary>True when the tunnel forwards to another local port than the one AMP gives the game.</summary>
         public bool PortMismatch { get; init; }
@@ -114,8 +122,6 @@ namespace PlayitPlugin.Core
         public required string Key { get; init; }
 
         public required string InstanceName { get; init; }
-
-        public required bool HasTunnel { get; init; }
 
         /// <summary>
         /// The Minecraft Java instances a standalone Geyser can forward to. Null for a Geyser plugin, which

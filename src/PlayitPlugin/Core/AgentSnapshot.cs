@@ -44,7 +44,8 @@ namespace PlayitPlugin.Core
             {
                 var run = allocated.GetValueOrDefault(listed.Id);
                 var config = listed.Origin.Details.ConfigData ?? new AgentConfig([]);
-                var problem = DescribeProblem(listed, run, pending.GetValueOrDefault(listed.Id));
+                var pendingStatus = pending.GetValueOrDefault(listed.Id);
+                var problem = DescribeProblem(listed, run, pendingStatus);
                 return new PlayitTunnel
                 {
                     Id = listed.Id,
@@ -58,6 +59,7 @@ namespace PlayitPlugin.Core
                     Address = run == null ? null : PublicAddress(listed.TunnelType, run.DisplayAddress, listed.PublicAllocations.FirstOrDefault(a => a.Type == "PortAllocation")?.Details.Port),
                     Problem = problem.Text,
                     PremiumFixesProblem = problem.PremiumFixes && !runData.Permissions.HasPremium,
+                    WaitsForApproval = run == null && pendingStatus == WaitingForUserStatus,
                     NetherNetToken = listed.NethernetToken,
                 };
             }).ToList();
@@ -130,6 +132,12 @@ namespace PlayitPlugin.Core
         }
 
         /// <summary>
+        /// rundata's pending status for a tunnel without a public address until the account owner approves it. The
+        /// tunnel list reports such a tunnel as PublicAllocationMissing.
+        /// </summary>
+        private const string WaitingForUserStatus = "waiting for user";
+
+        /// <summary>
         /// Waiting for playit to allocate an address is the normal state of a new tunnel, so it isn't reported as a
         /// problem. playit's rundata says "pending" for it, and the tunnel list says PublicAllocationPending.
         /// </summary>
@@ -143,6 +151,11 @@ namespace PlayitPlugin.Core
             if (run?.DisabledReason is string disabled)
             {
                 return (disabled, false);
+            }
+
+            if (pendingStatus == WaitingForUserStatus)
+            {
+                return (null, false);
             }
 
             if (!string.IsNullOrEmpty(pendingStatus) && pendingStatus != "pending")

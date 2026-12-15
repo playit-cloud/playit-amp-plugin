@@ -123,7 +123,7 @@ namespace PlayitPlugin.Tests
         /// <summary>Connected to playit, with playitd left off.</summary>
         private PlayitService ConnectedService(FakePlayit playit, GamePort? game = null, IPluginLog? log = null)
         {
-            var paths = new PluginPaths(Path.Combine(_directory, Guid.NewGuid().ToString("N")), Guid.NewGuid());
+            var paths = new PluginPaths(Path.Combine(_directory, Guid.NewGuid().ToString("N")));
             Directory.CreateDirectory(paths.DataDirectory);
             new SecretFile(paths.SecretFile).Write("0f0e0d0c0b0a09080706050403020100ffeeddccbbaa99887766554433221100");
             File.WriteAllText(paths.AgentStoppedFile, "");
